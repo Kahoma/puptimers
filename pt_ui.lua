@@ -40,7 +40,8 @@ local ui = {
     settle      = 2,       -- frames to wait before saving window moves
     label_cache = {},
     cache_size  = 0,
-    cur_scale   = 1.0,
+    cur_scale   = 1.0,       -- the overall size (geometry)
+    font_scale  = 1.0,       -- the text size: overall size x "Text size" (width cache key)
     buf         = {},      -- persistent text input buffers
     new_ability = { name = { '' }, cooldown = { 60 } },
     status_msg  = nil,
@@ -151,6 +152,7 @@ end
 
 -- Colours: GetColorU32 results cached per colour table and alpha step (33 steps).
 local WHITE  = { 1, 1, 1, 1 };
+local BLACK  = { 0, 0, 0, 1 };
 local COLTMP = { 1, 1, 1, 1 };
 local col_cache = {};
 
@@ -176,8 +178,8 @@ end
 local width_cache, width_count, width_scale = {}, 0, -1;
 
 local function text_w(s)
-    if (width_scale ~= ui.cur_scale) then
-        width_cache, width_count, width_scale = {}, 0, ui.cur_scale;
+    if (width_scale ~= ui.font_scale) then
+        width_cache, width_count, width_scale = {}, 0, ui.font_scale;
     end
     local w = width_cache[s];
     if (w == nil) then
@@ -385,7 +387,7 @@ local function draw_row(dl, x, y, w, h, row, now, cfg, text_h, shadow_u32)
         end
     end
 
-    local pad = math.max(3, math.floor(4 * ui.cur_scale));
+    local pad = math.floor(clamp(cfg.hud.text_pad, 0, 20) * ui.cur_scale + 0.5);
     local right = row.right or '';
     local rw = (right ~= '') and text_w(right) or 0;
     local room = w - pad * 3 - rw;
@@ -397,6 +399,9 @@ local function draw_row(dl, x, y, w, h, row, now, cfg, text_h, shadow_u32)
             room = w - pad * 2;
         end
     end
+    if (row.buffs ~= nil and row.short_label ~= nil and label ~= row.short_label and (room - text_w(label)) < text_h * 3.5) then
+        label = row.short_label;   -- the buff icons need the room more than the long name does
+    end
     label = fit_text(label, room);
     local ty = y + math.floor((h - text_h) * 0.5);
     local text_alpha = row.dim and 0.75 or 1.0;
@@ -406,13 +411,18 @@ local function draw_row(dl, x, y, w, h, row, now, cfg, text_h, shadow_u32)
     if (right ~= '') then
         draw_text(dl, math.max(x + pad, x + w - pad - rw), ty, right, u32(row.warn and colors.warn or colors.text, text_alpha), shadow_u32);
     end
+    local buffs = row.buffs;
+    if (buffs ~= nil) then
+        ui.draw_inline_buffs(dl, x + pad + ((label ~= '') and text_w(label) or 0),
+            (right ~= '') and math.max(x + pad, x + w - pad - rw) or (x + w - pad), y, h, buffs, cfg);
+    end
 end
 
 ----------------------------------------------------------------------------------------------------
 -- Maneuver icons
 ----------------------------------------------------------------------------------------------------
 
-local LETTERS = { 'Fi', 'Ic', 'Wi', 'Ea', 'Th', 'Wa', 'Li', 'Da' };
+local LETTERS = { 'Fi', 'Ic', 'Wi', 'Ea', 'Th', 'Wa', 'Li', 'Da', 'Sh' };
 
 -- Sun rays, precomputed once.
 local RAYS = {};
@@ -513,6 +523,10 @@ local function draw_glyph(dl, el, cx, cy, r, col)
         end
     elseif (el == 8) then        -- Dark: crescent moon
         draw_moon(dl, cx, cy, r, col);
+    elseif (el == 9) then        -- no element (Shield Bash): a shield
+        g_tri(dl, cx, cy, r, -0.78, -0.82, 0.78, -0.82, 0.78, 0.10, col);
+        g_tri(dl, cx, cy, r, -0.78, -0.82, 0.78, 0.10, -0.78, 0.10, col);
+        g_tri(dl, cx, cy, r, -0.78, 0.10, 0.78, 0.10, 0.0, 0.98, col);
     end
 end
 
@@ -562,7 +576,7 @@ local function draw_icon(dl, x, y, s, it, now, cfg)
     local b = math.max(1, math.floor(s * 0.08 + 0.5));
     local ir = math.max(1, r - b);
 
-    d_rect(dl, x, y, x + s, y + s, u32(col, alpha), r);                           -- frame
+    d_rect(dl, x, y, x + s, y + s, u32(it.frame or col, alpha), r);               -- frame
     d_rect(dl, x + b, y + b, x + s - b, y + s - b, u32(colors.bar_bg), ir);       -- inside
     local f = live_frac(it, now);
     if (f > 0) then                                                               -- time left
@@ -574,7 +588,7 @@ local function draw_icon(dl, x, y, s, it, now, cfg)
         return;
     end
     local cx, cy = x + s * 0.5, y + s * 0.5;
-    local ga = it.dim and 0.6 or 1.0;
+    local ga = (it.dim or it.cooling) and 0.6 or 1.0;
     if (cfg.maneuvers.icon_glyphs) then
         local gr = s * 0.30;
         draw_glyph(dl, it.el, cx + 1, cy + 1, gr, u32(GLYPH_SHADOW, ga));
@@ -617,6 +631,269 @@ local function draw_icon_row(dl, x, y, avail_w, row, now, cfg, text_h, shadow)
     return row_h;
 end
 
+--[[
+* The automaton's abilities as icons: the element icon (and colour) of the maneuver that powers each,
+* a dot per maneuver of that element that is up, and the name and the time left under it. A used
+* ability is grey and refills as its cooldown runs; one that is ready but has no maneuver is dim
+* with an orange dot. Icons wrap onto more lines when the window is narrow. Returns the height.
+--]]
+local function draw_chip_row(dl, x, y, avail_w, row, now, cfg, text_h, shadow)
+    local items = row.items;
+    local n = #items;
+    local av = cfg.abilityview;
+    local sc = ui.cur_scale;
+    local colors = cfg.colors;
+    local gap = math.max(2, math.floor(4 * sc));
+    local size = math.floor(clamp(av.icon_size, 12, 48) * sc + 0.5);
+    local names = av.names;
+    local replace = (av.time == 'replace');
+    local center = (cfg.maneuvers.icon_align == 'center');
+    -- Lines under an icon, fixed by the settings so the window does not jump when an ability is
+    -- used: the name and, with the icons-only style, the time (on its own line unless it replaces the name).
+    local name_w = 0;
+    for i = 1, n do
+        name_w = math.max(name_w, text_w(items[i].short) + 2);
+    end
+    if (names and name_w > avail_w) then
+        names = false;   -- a window too narrow for even one name: icons and times only
+    end
+    local lines = 0;
+    if (names) then lines = 1; end
+    if (row.timed and not (replace and names)) then lines = lines + 1; end
+    local cell = size;
+    if (names) then cell = math.max(cell, name_w); end
+    if (row.timed) then cell = math.max(cell, text_w('0:00') + 2); end   -- (so the row does not reflow when a time appears)
+    for i = 1, n do
+        if (items[i].right ~= nil) then cell = math.max(cell, text_w(items[i].right) + 2); end
+    end
+    local text_gap = math.max(1, math.floor(2 * sc));
+    local line_h = size + (lines > 0 and (text_gap + lines * math.ceil(text_h)) or 0);
+    local per_row = math.max(1, math.floor((avail_w + gap) / (cell + gap)));
+    local rows_n = math.ceil(n / per_row);
+    local dot_r = math.max(2, size * 0.075);
+    for i = 1, n do
+        local it = items[i];
+        local col_i = (i - 1) % per_row;
+        local line_i = math.floor((i - 1) / per_row);
+        local iy = y + line_i * (line_h + gap);
+        local cx = x + col_i * (cell + gap);
+        if (center) then
+            local in_line = math.min(per_row, n - line_i * per_row);
+            local lw = in_line * cell + (in_line - 1) * gap;
+            if (lw < avail_w) then
+                cx = cx + math.floor((avail_w - lw) / 2);
+            end
+        end
+        local ix = cx + math.floor((cell - size) / 2);
+        draw_icon(dl, ix, iy, size, it, now, cfg);
+        if (it.needs) then
+            d_circle(dl, ix + size - dot_r * 0.6, iy + dot_r * 0.6, dot_r + 2, u32(colors.bar_bg));
+            d_circle(dl, ix + size - dot_r * 0.6, iy + dot_r * 0.6, dot_r + 1, u32(colors.warn));
+        elseif (av.dots and it.count ~= nil and it.count > 0) then
+            -- one white dot per maneuver up, on a dark pill in the icon's top-right corner (where the
+            -- orange "no maneuver" dot sits, so the two never meet)
+            local step = dot_r * 2.8;
+            local pad = dot_r + 1.5;
+            local pw = (it.count - 1) * step + 2 * pad;
+            local px1, py1 = ix + size, iy;
+            d_rect(dl, px1 - pw, py1, px1, py1 + 2 * pad, u32(BLACK, 0.85), pad);
+            for p = 0, it.count - 1 do
+                d_circle(dl, px1 - pw + pad + p * step, py1 + pad, dot_r, u32(WHITE));
+            end
+        end
+        -- (under the icon: the name, then the time; the time alone with 'replace' or without names)
+        local ty = iy + size + text_gap;
+        local tcol = it.needs and colors.warn or colors.text;
+        if (names and not (it.cooling and replace)) then
+            draw_text(dl, cx + math.floor((cell - text_w(it.short)) / 2), ty, it.short, u32(tcol, it.cooling and 0.65 or 1.0), shadow);
+            ty = ty + math.ceil(text_h);
+        end
+        if (it.cooling) then
+            draw_text(dl, cx + math.floor((cell - text_w(it.right)) / 2), ty, it.right, u32(tcol, 1.0), shadow);
+        end
+    end
+    return rows_n * line_h + (rows_n - 1) * gap;
+end
+
+----------------------------------------------------------------------------------------------------
+-- Automaton buffs
+----------------------------------------------------------------------------------------------------
+
+local FX_BAD = { 0.90, 0.33, 0.28, 1.0 };   -- frame of a debuff
+
+-- A glyph for an effect, in a box of half-size r around (cx, cy). tint is the icon's colour (for gems).
+local function draw_fx_glyph(dl, kind, cx, cy, r, tint)
+    local w = u32(GLYPH_WHITE);
+    if (kind == 'shield' or kind == 'shield2') then
+        d_rect(dl, cx - r, cy - r, cx + r, cy + r * 0.2, w, 0);
+        d_tri(dl, cx - r, cy + r * 0.2, cx + r, cy + r * 0.2, cx, cy + r * 1.1, w);
+        if (kind == 'shield2') then
+            d_circle(dl, cx, cy - r * 0.1, r * 0.38, u32(tint));
+        end
+    elseif (kind == 'chev' or kind == 'down') then
+        local th = math.max(1.5, r * 0.36);
+        local dir = (kind == 'chev') and 1 or -1;
+        for k = 0, 1 do
+            local oy = (k == 0) and -0.45 or 0.45;
+            d_line(dl, cx - r * 0.8, cy + (oy + 0.35 * dir) * r, cx, cy + (oy - 0.4 * dir) * r, w, th);
+            d_line(dl, cx, cy + (oy - 0.4 * dir) * r, cx + r * 0.8, cy + (oy + 0.35 * dir) * r, w, th);
+        end
+    elseif (kind == 'plus') then
+        d_rect(dl, cx - r * 0.28, cy - r, cx + r * 0.28, cy + r, w, 0);
+        d_rect(dl, cx - r, cy - r * 0.28, cx + r, cy + r * 0.28, w, 0);
+    elseif (kind == 'drop') then
+        d_tri(dl, cx, cy - r * 1.15, cx + r * 0.78, cy + r * 0.3, cx - r * 0.78, cy + r * 0.3, w);
+        d_circle(dl, cx, cy + r * 0.32, r * 0.74, w);
+    else
+        d_circle(dl, cx, cy, r * 0.55, w);   -- no glyph for this effect: a dot in its colour
+    end
+end
+
+-- One effect as a small tile: its colour as the body, a red frame for a debuff, a glyph or its initials.
+local function draw_fx_tile(dl, x, y, s, it, cfg, mini)
+    local colors = cfg.colors;
+    local r = math.max(2, math.floor(s * 0.2));
+    local b = math.max(1, math.floor(s * 0.08 + 0.5));
+    local ir = math.max(1, r - b);
+    local col = it.color or colors.empty;
+    d_rect(dl, x, y, x + s, y + s, u32(it.bad and FX_BAD or col), r);
+    d_rect(dl, x + b, y + b, x + s - b, y + s - b, u32(colors.bar_bg), ir);
+    d_rect(dl, x + b, y + b, x + s - b, y + s - b, u32(col, 0.62), ir);
+    local cx, cy = x + s * 0.5, y + s * 0.5;
+    local tw = (it.glyph == nil and not mini) and text_w(it.init) or 0;
+    if (it.glyph ~= nil or mini or tw + 2 * b + 2 > s or ui.text_h + 2 * b > s) then
+        draw_fx_glyph(dl, it.glyph, cx, cy, s * 0.27, col);   -- (initials only where they fit inside the tile)
+    else
+        draw_text(dl, cx - tw * 0.5, cy - ui.text_h * 0.5, it.init, u32(WHITE), u32(TEXT_SHADOW));
+    end
+end
+
+local function mini_size(cfg)
+    return clamp(math.floor(clamp(cfg.petbuffs.icon_size, 12, 40) * 0.55 * ui.cur_scale + 0.5), 8, 26);
+end
+
+--[[
+* The 'strip' and 'chips' styles: the automaton's effects as a row of icons, or of named pills
+* (name and estimated time), wrapping onto more lines in a narrow window. Returns the height.
+--]]
+local function draw_pbuffs_row(dl, x, y, avail_w, row, now, cfg, text_h, shadow)
+    local items = row.items;
+    local n = #items;
+    if (n == 0) then
+        return 0;
+    end
+    local sc = ui.cur_scale;
+    local colors = cfg.colors;
+    local gap = math.max(2, math.floor(4 * sc));
+    if (row.chips) then
+        local px = math.max(3, math.floor(4 * sc));
+        local ph = math.ceil(text_h) + math.max(2, math.floor(2 * sc));
+        local cx, cy, lines = x, y, 1;
+        for i = 1, n do
+            local it = items[i];
+            local label = it.name;
+            if (it.right ~= nil) then
+                label = label .. ' ' .. it.right;
+            end
+            local w = text_w(label) + px * 2;
+            if (w > avail_w) then
+                label = fit_text(label, avail_w - px * 2);
+                w = math.min(avail_w, text_w(label) + px * 2);
+            end
+            if (cx > x and cx + w > x + avail_w) then
+                cx, cy, lines = x, cy + ph + gap, lines + 1;
+            end
+            local col = it.color or colors.empty;
+            d_rect(dl, cx, cy, cx + w, cy + ph, u32(it.bad and FX_BAD or col), 3 * sc);
+            d_rect(dl, cx + 1, cy + 1, cx + w - 1, cy + ph - 1, u32(colors.bar_bg), 3 * sc);
+            d_rect(dl, cx + 1, cy + 1, cx + w - 1, cy + ph - 1, u32(col, 0.38), 3 * sc);
+            if (label ~= '') then
+                draw_text(dl, cx + px, cy + math.floor((ph - text_h) * 0.5), label, u32(colors.text), shadow);
+            end
+            cx = cx + w + gap;
+        end
+        return lines * ph + (lines - 1) * gap;
+    end
+    local size = math.floor(clamp(cfg.petbuffs.icon_size, 12, 40) * sc + 0.5);
+    -- A line for times, fixed while any effect has an estimate (so the row does not jump when one runs out).
+    local timed = false;
+    for i = 1, n do
+        if (items[i].est) then
+            timed = true;
+            break;
+        end
+    end
+    local cell = size;
+    if (timed) then
+        local tcell = math.max(size, text_w('~29:59') + 2);   -- (30 minutes: the longest estimate)
+        if (tcell <= avail_w) then
+            cell = tcell;
+        else
+            timed = false;   -- no room for time labels in a window this narrow
+        end
+    end
+    local text_gap = math.max(1, math.floor(2 * sc));
+    local line_h = timed and (size + text_gap + math.ceil(text_h)) or size;
+    local per_row = math.max(1, math.floor((avail_w + gap) / (cell + gap)));
+    local rows_n = math.ceil(n / per_row);
+    for i = 1, n do
+        local it = items[i];
+        local cx = x + ((i - 1) % per_row) * (cell + gap);
+        local cy = y + math.floor((i - 1) / per_row) * (line_h + gap);
+        draw_fx_tile(dl, cx + math.floor((cell - size) / 2), cy, size, it, cfg, false);
+        if (it.right ~= nil) then
+            draw_text(dl, cx + math.floor((cell - text_w(it.right)) / 2), cy + size + text_gap, it.right, u32(colors.text), shadow);
+        end
+    end
+    return rows_n * line_h + (rows_n - 1) * gap;
+end
+
+-- 'inline': small icons on a bar's line, right-aligned just before its percent, as many as fit
+-- between the bar's label (ending at left_x) and its right-hand text (starting at right_x).
+function ui.draw_inline_buffs(dl, left_x, right_x, y, h, buffs, cfg)
+    local m = math.max(6, math.min(mini_size(cfg), h - 2));
+    local gap = math.max(1, math.floor(2 * ui.cur_scale));
+    local room = right_x - gap * 2 - left_x - gap;
+    local n = math.min(#buffs, math.floor((room + gap) / (m + gap)));
+    if (n <= 0) then
+        return;
+    end
+    local x0 = right_x - gap * 2 - (n * (m + gap) - gap);
+    local iy = y + math.floor((h - m) / 2);
+    local first = #buffs - n;   -- (when not all fit, the newest and the debuffs are the ones kept)
+    for i = 1, n do
+        draw_fx_tile(dl, x0 + (i - 1) * (m + gap), iy, m, buffs[first + i], cfg, true);
+    end
+end
+
+-- 'column': small icons in a block left of the automaton's bars, spanning their height in as many
+-- lines as fit (at least two when the bars are tall enough). The block is at most max_w wide (the
+-- newest effects are kept when there are more than fit) and keeps its width until there are more
+-- than three icons per line. Returns the width taken, including a gap.
+function ui.draw_buff_column(dl, x, y, total_h, items, cfg, max_w)
+    local gap = math.max(1, math.floor(2 * ui.cur_scale));
+    local m = math.max(4, math.min(mini_size(cfg), total_h));
+    local lines = math.max(1, math.floor((total_h + gap) / (m + gap)));
+    if (lines < 2 and total_h >= 2 * 8 + gap) then
+        m = math.max(8, math.floor((total_h + gap) / 2) - gap);   -- two lines of smaller icons
+        lines = 2;
+    end
+    local n = #items;
+    local max_per = math.max(1, math.floor((max_w + gap) / (m + gap)));
+    local per_line = math.min(max_per, math.max(3, math.ceil(n / lines)));
+    local shown = math.min(n, per_line * lines);
+    local first = n - shown;
+    local used_lines = math.ceil(shown / per_line);
+    local block_h = used_lines * (m + gap) - gap;
+    local y0 = y + math.max(0, math.floor((total_h - block_h) / 2));
+    for i = 1, shown do
+        local c = (i - 1) % per_line;
+        local l = math.floor((i - 1) / per_line);
+        draw_fx_tile(dl, x + c * (m + gap), y0 + l * (m + gap), m, items[first + i], cfg, true);
+    end
+    return per_line * (m + gap) - gap + gap * 2;
+end
+
 ----------------------------------------------------------------------------------------------------
 -- HUD window
 ----------------------------------------------------------------------------------------------------
@@ -636,7 +913,30 @@ ui.hud_bottom = nil;
 local ENV = {};              -- reused argument table for core.build_view
 
 -- During /pupt test, fill sections that have nothing real to show with sample rows.
-local function merge_demo(view, demo)
+-- Sample buffs on a real automaton section (with bars out) that has none of its own yet, so the
+-- styles can be tried while the automaton is out.
+local function add_sample_buffs(view, cfg, sample)
+    if (sample == nil) then
+        return;
+    end
+    for _, sec in ipairs(view.sections) do
+        if (sec.key == 'automaton' and #sec.rows > 0 and sec.buff_col == nil) then
+            local placed = false;
+            for _, r in ipairs(sec.rows) do
+                if (r.buffs ~= nil or r.kind == 'pbuffs') then
+                    placed = true;
+                end
+            end
+            if (not placed) then
+                local before = #sec.rows;
+                core.place_pet_buffs(sec, cfg, sample);
+                view.count = view.count + (#sec.rows - before);
+            end
+        end
+    end
+end
+
+local function merge_demo(view, demo, cfg, sample)
     for _, sec in ipairs(view.sections) do
         local real = 0;
         for _, r in ipairs(sec.rows) do
@@ -647,9 +947,20 @@ local function merge_demo(view, demo)
         if (real == 0) then
             for _, d in ipairs(demo.sections) do
                 if (d.key == sec.key and d.key ~= 'abilities') then
+                    sec.buff_col = sec.buff_col or d.buff_col;
+                    local has_target = false;
+                    for _, r in ipairs(sec.rows) do
+                        has_target = has_target or (r.target == true);
+                    end
                     for _, r in ipairs(d.rows) do
-                        sec.rows[#sec.rows + 1] = r;
-                        view.count = view.count + 1;
+                        if (not (r.target and has_target)) then   -- (a real "Target: none" row is already there)
+                            if (r.target and #sec.rows > 0 and cfg.automaton.target_place == 'top') then
+                                table.insert(sec.rows, 1, r);
+                            else
+                                sec.rows[#sec.rows + 1] = r;
+                            end
+                            view.count = view.count + 1;
+                        end
                     end
                 end
             end
@@ -668,6 +979,7 @@ local function build_view(now, cfg, unlocked, testing)
     ENV.overload_left      = ov_left;
     ENV.pet_hpp            = pt.game.pet_hpp;
     ENV.pet_mpp            = pt.game.pet_mpp;
+    ENV.pet_tp             = pt.game.pet_tp;
     ENV.pet_mp_marks       = pt.game.pet_mp_marks;
     ENV.pet_hp_marks       = pt.game.pet_hp_marks;
     ENV.deactivate_hint    = pt.game.deactivate_hint;
@@ -676,12 +988,17 @@ local function build_view(now, cfg, unlocked, testing)
     ENV.man_counts         = pt.game.man_counts;
     ENV.unpowered_text     = pt.game.unpowered_text;
     ENV.unpowered_short    = pt.game.unpowered_short;
+    ENV.equipped           = pt.equipped_abilities();
+    ENV.pet_buffs          = pt.pet_buff_items(now);
+    ENV.pet_target         = pt.game.pet_target;
     local view = core.build_view(pt.state, cfg, now, ENV);
     if (testing) then
-        merge_demo(view, core.demo_view(cfg, now));
+        local sample = pt.pet_buff_sample(now);
+        merge_demo(view, core.demo_view(cfg, now, sample), cfg, sample);
+        add_sample_buffs(view, cfg, sample);
     end
-    if (view.count == 0 and unlocked and cfg.hud.preview_unlocked) then
-        view = core.demo_view(cfg, now);
+    if (view.count == 0 and unlocked and cfg.hud.preview_unlocked and ui.config_open[1]) then   -- (only with the settings window open: idle after Deactivate it stays out of the way)
+        view = core.demo_view(cfg, now, pt.pet_buff_sample(now));
     end
     return view;
 end
@@ -821,7 +1138,9 @@ function ui.render_hud(now)
 end
 
 function ui.draw_hud_body(view, cfg, hud, now, spacing, unlocked, stack, sc)
-    stack.font = push_text_scale(sc, now);
+    local ts = sc * clamp(hud.text_scale, 0.5, 3.0);   -- the text's own scale, on top of the overall size
+    ui.font_scale = ts;
+    stack.font = push_text_scale(ts, now);
     A_SPACING[1], A_SPACING[2] = 0, spacing;
     imgui.PushStyleVar(ImGuiStyleVar_ItemSpacing, A_SPACING);
     stack.spacing = true;
@@ -847,18 +1166,37 @@ function ui.draw_hud_body(view, cfg, hud, now, spacing, unlocked, stack, sc)
                 imgui.Dummy(A_DUMMY);
             end
             first = false;
+            local col_items = sections[si].buff_col;
+            local x_off, row_w = 0, avail_w;
             for ri = 1, #rows do
                 local row = rows[ri];
                 local x, y = imgui.GetCursorScreenPos();
                 local h;
+                if (ri == 1 and col_items ~= nil) then
+                    -- The block of buff icons spans the bars (all of them plain bars).
+                    local total = 0;
+                    for k = 1, #rows do
+                        local rh = bar_h;
+                        if (rows[k].thin) then
+                            rh = math.max(math.floor(bar_h * 0.7), math.ceil(text_h));
+                        end
+                        total = total + rh + ((k > 1) and spacing or 0);
+                    end
+                    x_off = ui.draw_buff_column(dl, x, y, total, col_items, cfg, avail_w * 0.4);
+                    row_w = math.max(20, avail_w - x_off);
+                end
                 if (row.kind == 'icons') then
                     h = draw_icon_row(dl, x, y, avail_w, row, now, cfg, text_h, shadow);
+                elseif (row.kind == 'chips') then
+                    h = draw_chip_row(dl, x, y, avail_w, row, now, cfg, text_h, shadow);
+                elseif (row.kind == 'pbuffs') then
+                    h = draw_pbuffs_row(dl, x, y, avail_w, row, now, cfg, text_h, shadow);
                 else
                     h = bar_h;
                     if (row.thin) then
                         h = math.max(math.floor(bar_h * 0.7), math.ceil(text_h));
                     end
-                    draw_row(dl, x, y, avail_w, h, row, now, cfg, text_h, shadow);
+                    draw_row(dl, x + x_off, y, row_w, h, row, now, cfg, text_h, shadow);
                 end
                 A_DUMMY[1], A_DUMMY[2] = avail_w, h;
                 imgui.Dummy(A_DUMMY);
@@ -1086,6 +1424,27 @@ end
 
 -- Choices for the settings window's combo boxes (made once: the window is drawn every frame).
 local OPT_STYLE = { { 'icons', 'Element icons in a row' }, { 'bars', 'One bar per maneuver' } };
+local OPT_AB_STYLE = {
+    { 'icons', 'Icons only (grey and refilling while cooling down)' },
+    { 'ready', 'Icons while ready, bars while cooling down' },
+    { 'bars',  'Bars while cooling down (no icons)' },
+};
+local OPT_AB_TIME = { { 'below', 'Under the name' }, { 'replace', 'Instead of the name' } };
+local OPT_TARGET_PLACE = {
+    { 'top', 'Above the HP / MP / TP bars' },
+    { 'bottom', 'Below the HP / MP / TP bars' },
+};
+local OPT_TARGET_EMPTY = {
+    { 'hide', 'Hide the bar' },
+    { 'dim', 'Show it dim ("Target: none")' },
+};
+local OPT_PB_STYLE = {
+    { 'off',    'Not shown' },
+    { 'inline', 'Small icons on the HP bar' },
+    { 'strip',  'Icons under the bars' },
+    { 'chips',  'Named pills under the bars' },
+    { 'column', 'Small icons left of the bars' },
+};
 local OPT_ALIGN = { { 'left', 'Left' }, { 'center', 'Centered' } };
 local OPT_TIMER_MODE = { { 'auto', 'Auto (recommended)' }, { 'game', 'Always the game\'s buff timers' }, { 'flat', 'Always the duration above' } };
 local OPT_OV_SHOW = { { 'all', 'One bar per element' }, { 'top', 'Only the riskiest element' } };
@@ -1104,7 +1463,8 @@ local COLOR_ENTRIES = {
         { 'maneuver_cd', 'Maneuver recast bar' }, { 'overload', 'OVERLOADED countdown' }, { 'empty', 'Empty maneuver slot' },
         { 'overload_safe', 'Overload: no risk' }, { 'overload_low', 'Overload: low risk' },
         { 'overload_mid', 'Overload: medium risk' }, { 'overload_high', 'Overload: high risk' },
-        { 'marker', 'Overload threshold line' }, { 'pet_hp', 'Automaton HP' }, { 'pet_mp', 'Automaton MP' },
+        { 'marker', 'Overload threshold line' }, { 'pet_hp', 'Automaton HP' }, { 'pet_mp', 'Automaton MP' }, { 'pet_tp', 'Automaton TP' },
+        { 'pet_target', 'Automaton target' }, { 'pet_target_other', 'Target claimed by others' },
 };
 local HELP_CMDS = {
         { '/pupt', 'Open or close this window' },
@@ -1190,9 +1550,9 @@ local function tab_general()
     if (checkbox('Lock position and size (clicks pass through)', cfg.hud, 'locked', cfg.hud.hide_when_empty and LOCK_TIP_HIDES or LOCK_TIP)) then
         ui.force_pos = true;
     end
-    checkbox('Hide when nothing is running', cfg.hud, 'hide_when_empty');
+    checkbox('Hide when nothing is running', cfg.hud, 'hide_when_empty', 'With the ability icons (Automaton tab) the window stays up while your automaton is out, because its ready abilities are shown. Use the bar style to hide it while nothing is cooling down.');
     checkbox('Only show while Puppetmaster is my main or support job', cfg.hud, 'only_on_pup', 'PupTimers tracks nothing on other jobs. Turned off, the window can still be shown there while unlocked (with sample bars), to place it.');
-    checkbox('Show preview bars while unlocked', cfg.hud, 'preview_unlocked', 'While the window is unlocked and idle it shows sample bars so you can place and size it.');
+    checkbox('Show preview bars while unlocked', cfg.hud, 'preview_unlocked', 'While this settings window is open and the timer window is unlocked and idle, it shows sample bars so you can place and size it. With the settings window closed it shows nothing but a small "PupTimers" label (or nothing when locked).');
 
     heading('Detection');
     TextWrapped('Works the same with one chat window or a split two-window log: PupTimers reads the game data behind the log, not the windows on screen.');
@@ -1265,7 +1625,23 @@ end
 local function tab_automaton()
     local cfg = pt.settings;
 
-    TextWrapped('A bar starts the moment your automaton uses one of these abilities and counts down to when it can use it again. Default cooldowns come from the server scripts; change them if your server differs.');
+    TextWrapped('Each ability is timed from the moment your automaton uses it until it can use it again. Default cooldowns come from the server scripts; change them if your server differs.');
+    heading('How abilities are shown');
+    local av = cfg.abilityview;
+    combo('Style', av, 'style', OPT_AB_STYLE, 340);
+    if (imgui.IsItemHovered()) then
+        SetTooltip('Icons are for the abilities your automaton\'s setup gives it (read when you zone and with each maneuver). Each wears the icon and colour of the maneuver that powers it: a dim icon with an orange dot is ready but has no maneuver. Anything else stays a bar.');
+    end
+    if (av.style ~= 'bars') then
+        slider_int('Icon size', av, 'icon_size', 16, 48);
+        checkbox('Show the ability\'s name under its icon', av, 'names');
+        if (av.style == 'icons') then
+            combo('Time left', av, 'time', OPT_AB_TIME, 220);
+        end
+        checkbox('Dots for the maneuvers of its element that are up', av, 'dots', 'One dot per maneuver of the icon\'s element. No maneuver means the ability cannot fire (orange dot instead).');
+    end
+    heading('Abilities');
+    TextDisabled('Untick On to stop tracking an ability: it gets no icon or bar and no alert.');
     local kit = pt.kit;
     if (kit ~= nil and kit.known) then
         TextDisabled(('Listed: what your automaton can use now (%s, %d attachments).'):format(kit.frame_name or '?', #kit.attachment_names));
@@ -1360,15 +1736,41 @@ local function tab_automaton()
         set_status('Default cooldowns and colours restored.');
     end
 
-    heading('Automaton HP and MP');
+    heading('Automaton HP, MP and TP');
     local ac = cfg.automaton;
-    TextWrapped('Thin HP and MP bars for your automaton, with Puppetmaster marks. If you use them, you can turn off the automaton part of another addon\'s pet bar.');
+    TextWrapped('Thin HP, MP and TP bars for your automaton, with Puppetmaster marks. If you use them, you can turn off the automaton part of another addon\'s pet bar.');
     checkbox('Show the automaton\'s HP', ac, 'show_hp');
     checkbox('Show the automaton\'s MP', ac, 'show_mp');
+    checkbox('Show the automaton\'s TP', ac, 'show_tp', 'Its TP from 0 to 3000. A line marks 1000, where its weapon skills become possible.');
+    checkbox('Show what the automaton is fighting', ac, 'show_target', 'A bar with the monster\'s name and HP %, from the automaton\'s own actions (needs "Read the game\'s combat data" on the General tab). It appears once the automaton has attacked or used something on the monster, and goes when the monster dies, or the automaton has done nothing for 30 seconds.');
+    if (ac.show_target) then
+        combo('Target bar position', ac, 'target_place', OPT_TARGET_PLACE, 260);
+        combo('With no target', ac, 'target_empty', OPT_TARGET_EMPTY, 260);
+        checkbox('Orange when someone else has claimed it', ac, 'target_claim', 'The bar turns orange when the monster is claimed by a player outside your party and alliance. The colours are on the Colours tab.');
+    end
+    slider_int('Warn me when MP is low, at MP % (0 = off)', ac, 'low_mp', 0, 90, '%d', 'A chat/sound warning once each time your automaton\'s MP falls to this, and its MP bar flashes while it is at or below. It warns again after the MP has been 10 points above it. The chat/sound switches are on the Alerts tab.');
     slider_int('Remind me to Repair at HP % (0 = off)', ac, 'repair_at', 0, 90, '%d', 'A chat/sound reminder when your automaton\'s HP falls to this and Repair is ready. A white line marks it on the HP bar.');
     checkbox('Show the Automaton Oil on the Repair bar', ac, 'oil', 'For example "Repair (Oil+1 x5, 12 more)". Repair uses one oil from your ammo slot; you are told when Repair is ready with no oil equipped, and when the equipped stack runs out.');
     checkbox('Say when Deactivate would reset Activate', ac, 'deactivate_hint', 'While Activate is cooling down, a line appears when your automaton is at exactly full HP: deactivating it then resets the Activate recast. PupTimers uses the exact HP the game sends, not the HP %.');
     TextDisabled('With the setup read from the game, the MP bar marks where Economizer and Mana Converter will fire for the Dark Maneuvers you have up, and the HP bar where Replicator fires.');
+
+    heading('Automaton buffs');
+    local pb = cfg.petbuffs;
+    TextWrapped('Protect, Shell, Haste and the like on your automaton, followed from the game\'s battle messages (the game has no list for a pet). Needs "Read the game\'s combat data" on the General tab.');
+    combo('Show buffs', pb, 'style', OPT_PB_STYLE, 260);
+    if (imgui.IsItemHovered()) then
+        SetTooltip('The small-icon styles need the HP, MP or TP bar on; without one they show the icons under the bars instead. Common effects have a symbol, the rest a dot (or their initials on the larger icons); the named pills spell every name out. While this is Not shown, nothing is followed, so effects that land in the meantime are not known afterwards.');
+    end
+    if (pb.style == 'strip' or pb.style == 'column') then
+        slider_int('Icon size', pb, 'icon_size', 16, 40, '%d', 'The icons under the bars; the small ones on and beside the bars are about half this size.');
+    end
+    if (pb.style ~= 'off') then
+        checkbox('Show debuffs too (red frame)', pb, 'debuffs');
+        if (pb.style == 'strip' or pb.style == 'chips') then
+            checkbox('Show an estimated time left (~4:12)', pb, 'estimates', 'Only for the usual spells, from their base duration. Gear and the caster\'s skill change the real time, so it is an estimate; the icon goes away when the game says the effect wore off (or at three times the usual time, if that message was missed).');
+        end
+        TextDisabled('An effect already on your automaton before PupTimers loaded or before you zoned is not known until it is cast again.');
+    end
 end
 
 local function tab_maneuvers()
@@ -1614,8 +2016,10 @@ local function tab_appearance()
 
     heading('Size');
     slider_float('Overall size', hud, 'scale', 0.5, 3.0, '%.2fx', 'Scales text and bars together.');
+    slider_float('Text size', hud, 'text_scale', 0.6, 2.5, '%.2fx', 'Makes the text bigger or smaller on top of the overall size. A bar grows taller when its text needs the room, and a wider window fits longer text.');
+    slider_int('Text padding', hud, 'text_pad', 0, 16, '%d', 'The gap between a bar\'s edge and its text.');
     slider_int('Bar height', hud, 'bar_height', 6, 60);
-    slider_int('Bar spacing', hud, 'bar_spacing', 0, 20);
+    slider_int('Bar spacing', hud, 'bar_spacing', 0, 20, '%d', 'The gap between bars.');
     slider_int('Window padding', hud, 'padding', 0, 20);
     slider_int('Corner rounding', hud, 'rounding', 0, 12);
     slider_float('Background opacity', hud, 'bg_alpha', 0.0, 1.0, '%.2f');
@@ -1737,10 +2141,10 @@ local function tab_alerts()
         TextColored(BAD, 'No .wav files found in the addon\'s sounds folder.');
     end
     heading('READY bars');
-    TextWrapped('By default a bar disappears the moment its cooldown ends, so the window only ever shows what is cooling down. Turn these on if you also want a READY bar.');
+    TextWrapped('With the bar style, a bar disappears the moment its cooldown ends, so the window only ever shows what is cooling down. Turn these on if you also want a READY bar. The icon styles (Automaton tab) show a ready ability as its own icon, so these only apply to bars.');
     slider_int('Show a READY bar for (seconds, 0 = off)', a, 'ready_hold', 0, 30);
     checkbox('Keep ready automaton abilities on screen until used again', a, 'keep_ready');
-    checkbox('Flash READY bars', a, 'flash');
+    checkbox('Flash READY bars and icons', a, 'flash');
 end
 
 local function tab_help()

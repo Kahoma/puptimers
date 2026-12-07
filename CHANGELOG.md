@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.2.0
+
+### New
+
+- **Automaton ability icons** (Automaton tab → How abilities are shown). Each ability your
+  automaton's setup gives it is an icon with the icon and colour of the maneuver that powers it
+  (Fire, Light, Wind, Earth, Dark; a grey shield for Shield Bash). Used: the icon greys out and
+  refills as it recharges, with its time under it. Ready: filled in again. Ready but without its
+  maneuver: dim with an orange dot, which replaces the old "Needs Earth" text. Options: icons only
+  (the default), icons while ready with bars while cooling down, or bars as before; icon size, names,
+  time under or instead of the name, and a dot per maneuver of its element that is up. Icons wrap
+  in narrow windows. Turning an ability off (On box) stops tracking it.
+- Mana Converter and Economizer (both Dark) now use the Dark colour like every other ability uses
+  its element's. Colours still at the old blue and magenta defaults change by themselves; colours you
+  picked stay.
+- **Low MP warning** (Automaton tab, off by default): a chat/sound warning when your automaton's MP
+  falls to the % you set, once per drop, with the MP bar flashing while it is low.
+- **Automaton buffs** (Automaton tab → Automaton buffs). The effects on your automaton (Protect,
+  Shell, Haste, Regen, debuffs with a red frame ...), followed from the game's battle messages.
+  Choose how: icons under the bars (default), small icons on the HP bar, named pills, small icons
+  left of the bars, or not shown. Optional estimated times for the usual spells. Effects already on
+  the automaton before PupTimers loaded or before a zone are not known until cast again. This adds
+  a read of incoming battle messages (0x029) and of the target list of nearby action packets (0x028),
+  only while your automaton is out; it is on by default, and "Not shown" turns it off.
+- **Automaton TP bar** (Automaton tab, off by default). Shows your automaton's TP from 0 to 3000,
+  with a line at 1000 where its weapon skills become possible. It is read from the game client
+  like the HP and MP bars, and only while the option is on.
+- **Automaton target bar** (Automaton tab, off by default): the name and HP % of the monster your
+  automaton is fighting, above or below its HP/MP/TP bars, hidden or dim when it has no target, and
+  orange when a player outside your party has claimed the monster. It uses the target of the
+  automaton's own action packets, which PupTimers already read for ability detection, and the
+  monster's name, HP % and claim from the game client's entity list: no new packet reads.
+- **Text size** (Appearance tab, 0.6x to 2.5x) makes the text on the bars larger or smaller
+  without changing the overall size. Bars grow to fit larger text.
+- **Text padding** (Appearance tab, 0 to 16) sets the gap between a bar's edge and its text.
+  "Bar spacing" is still the gap between bars.
+
+PupTimers still only reads what the game client already has: it never sends, changes or blocks a
+packet, only keeps its own `/pupt` command from reaching the game, and never acts for you.
+
 ## 1.1.1
 
 A review of safety, resource use, bugs and ease of use. PupTimers still only reads what the game
@@ -7,6 +47,11 @@ client already has: it never sends, changes or blocks a packet, only keeps its o
 from reaching the game, and never acts for you.
 
 ### Fixed
+
+- The sample bars of an unlocked, idle window now show only while the settings window is open, so
+  they no longer appear every time you Deactivate your automaton.
+- Automaton buffs and ability icons now disappear as soon as the automaton does, not a few seconds
+  later.
 
 - A job ability's "is ready" alert was lost when its recast ended during a loading screen.
 - Turning off "Show maneuvers" also hid the overload bars, the OVERLOADED countdown and the

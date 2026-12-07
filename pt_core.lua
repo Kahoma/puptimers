@@ -1141,6 +1141,9 @@ end
 -- View model (what the HUD draws)
 ----------------------------------------------------------------------------------------------------
 
+-- The automaton's TP runs 0-3000; a line marks 1000, where its weapon skills become possible.
+local TP_MARKS = { 1 / 3 };
+
 local function fill_frac(remaining, total, mode)
     if (total == nil or total <= 0) then
         return (mode == 'fill') and 1 or 0;
@@ -1239,6 +1242,8 @@ function core.short_name(name)
     return s;
 end
 
+local SHIELD_EL = 9;   -- Shield Bash needs no maneuver: its own icon (a shield) after the eight elements
+
 -- 'needs Fire' etc., for READY bars of abilities whose maneuver is not up.
 local NEEDS = {};
 for _, e in ipairs(data.elements) do
@@ -1304,12 +1309,86 @@ local function order_sections(view, cfg, by_key)
 end
 
 --[[
+* Where the automaton's buffs go, by the 'petbuffs' style: 'inline' (small icons on the HP bar's line),
+* 'strip' (a row of icons under the bars), 'chips' (a row of named pills) or 'column' (small icons in a
+* block left of the bars). Styles that need a bar fall back to the strip when there is none.
+--]]
+function core.place_pet_buffs(sec, cfg, items)
+    local pb = cfg.petbuffs;
+    if (pb == nil or items == nil or #items == 0) then
+        return;
+    end
+    local style = pb.style;
+    if (style == 'off') then
+        return;
+    end
+    local rows = sec.rows;
+    local bar = nil;   -- the first HP / MP / TP bar (the target bar is not one of them)
+    for i = 1, #rows do
+        if (not rows[i].target) then
+            bar = rows[i];
+            break;
+        end
+    end
+    if ((style == 'inline' or style == 'column') and bar == nil) then
+        style = 'strip';
+    end
+    if (style == 'inline') then
+        bar.buffs = items;
+    elseif (style == 'column') then
+        sec.buff_col = items;
+    else
+        rows[#rows + 1] = { kind = 'pbuffs', items = items, chips = (style == 'chips') };
+    end
+end
+
+--[[
+* The target bar: what the automaton is fighting (its name and HP %), above or below its HP/MP/TP bars
+* (below them but above the buff icons). With no target it is left out, or shown dim ("Target: none").
+* The bar is orange when someone outside the party has claimed the monster.
+*
+* @param target - { name, hpp, claim = 'free'|'mine'|'other'|nil } or nil for no target
+--]]
+function core.place_pet_target(sec, cfg, target)
+    local ac = cfg.automaton;
+    if (ac == nil or not ac.show_target) then
+        return;
+    end
+    local row;
+    if (target ~= nil) then
+        local colors = cfg.colors;
+        local other = (ac.target_claim and target.claim == 'other');
+        row = {
+            label = 'Target: ' .. target.name, short_label = target.name, right = core.format_pct(target.hpp),
+            frac = target.hpp / 100, thin = true, target = true,
+            color = other and (colors.pet_target_other or colors.warn) or (colors.pet_target or colors.overload_high),
+        };
+    elseif (ac.target_empty == 'dim') then
+        -- (a note: an idle "Target: none" does not count as something running)
+        row = { label = 'Target: none', short_label = 'No target', right = '', frac = 0, thin = true, dim = true, note = true, target = true };
+    else
+        return;
+    end
+    local rows = sec.rows;
+    local at = 1;
+    if (ac.target_place == 'bottom') then
+        at = #rows + 1;
+        if (at > 1 and rows[at - 1].kind == 'pbuffs') then
+            at = at - 1;   -- the buff icons stay last
+        end
+    end
+    table.insert(rows, at, row);
+end
+
+--[[
 * Builds the rows the HUD should draw.
 *
-* @param env - what the game reading found: pet_present, pet_name, pet_hpp, pet_mpp, pet_hp_marks,
-*               pet_mp_marks, maneuver_recast, maneuver_recast_at, man_counts, overload_rows,
+* @param env - what the game reading found: pet_present, pet_name, pet_hpp, pet_mpp, pet_tp,
+*               pet_hp_marks, pet_mp_marks, maneuver_recast, maneuver_recast_at, man_counts, overload_rows,
 *               overload_left, unpowered_text, unpowered_short, deactivate_hint, repair_label,
-*               repair_short
+*               repair_short, equipped (keys of the abilities the automaton's setup gives it, in order),
+*               pet_buffs (the automaton's effects as pt_petfx items, oldest first),
+*               pet_target ({ name, hpp, claim } of what it is fighting, or nil)
 * @return { header = string|nil, sections = { { key, rows = {...} }, ... }, count = number of rows,
 *          notes = number of note rows (they do not keep a "hide when empty" window up) }
 *
@@ -1323,6 +1402,18 @@ function core.build_view(state, cfg, now, env)
     local mode = cfg.hud.fill_mode;
     local colors = cfg.colors;
     local hold = cfg.alerts.ready_hold or 0;
+    -- The icon styles show the abilities the automaton's setup says it has (env.equipped) as icons.
+    -- Anything else (custom timers, or every timer before the setup is known) keeps its bar.
+    local style = cfg.abilityview.style;
+    local eqset = nil;
+    local eq = env.equipped;
+    if (style ~= 'bars' and env.pet_present and eq ~= nil and #eq > 0) then
+        eqset = {};
+        for i = 1, #eq do
+            eqset[eq[i]] = true;
+        end
+    end
+    local icons_show_unpowered = (eqset ~= nil);   -- the icons say it, so no extra line
 
     -- Maneuvers ---------------------------------------------------------------------------------
     local sec_man = { key = 'maneuvers', rows = {} };
@@ -1416,7 +1507,7 @@ function core.build_view(state, cfg, now, env)
             man_rows[#man_rows + 1] = ov_rows[i];
         end
     end
-    if (env.unpowered_text ~= nil) then
+    if (env.unpowered_text ~= nil and not icons_show_unpowered) then
         man_rows[#man_rows + 1] = {
             label = env.unpowered_text, short_label = env.unpowered_short, right = '', frac = 0,
             color = colors.warn, dim = true, thin = true, note = true,
@@ -1431,11 +1522,15 @@ function core.build_view(state, cfg, now, env)
     local show_ready = (hold > 0) or (cfg.alerts.keep_ready == true);
     for key, t in pairs(state.timers) do
         local name, color, enabled = timer_display(cfg, key, t, colors);
+        -- (the icon styles draw an equipped ability's ready and, with 'icons', cooling state themselves)
+        local icon_ready = (eqset ~= nil and eqset[key]);
+        local icon_cool = icon_ready and style == 'icons';
         if (enabled) then
             local remaining = t.ready_at - now;
             if (remaining < 0) then remaining = 0; end
             if (t.ready) then
-                if (show_ready) then
+                -- (a ready timer may outlive the hold the user asked for: the icons flash for 3 s)
+                if (show_ready and not icon_ready and not ((t.test or not cfg.alerts.keep_ready) and (now - (t.ready_since or now)) >= hold)) then
                     local right = 'READY';
                     local a = core.ability_def[key];
                     local counts = env.man_counts;
@@ -1452,7 +1547,7 @@ function core.build_view(state, cfg, now, env)
                         sortv = 0,
                     };
                 end
-            elseif (remaining > 0) then
+            elseif (remaining > 0 and not icon_cool) then
                 ab_rows[#ab_rows + 1] = {
                     label     = name or '',
                     short_label = core.short_name(name or ''),
@@ -1468,6 +1563,54 @@ function core.build_view(state, cfg, now, env)
         end
     end
     table.sort(ab_rows, (cfg.hud.sort_abilities == 'name') and by_label or by_sortv);
+
+    -- One row of icons for the equipped abilities, always in the same order. Each wears its
+    -- maneuver's element icon and colour; dots count that element's maneuvers that are up. With
+    -- 'icons' a used ability greys out and refills as its cooldown runs; with 'ready' only abilities
+    -- that can be used now are drawn, the rest are bars above.
+    if (eqset ~= nil) then
+        local counts = env.man_counts;
+        local chips = {};
+        for i = 1, #eq do
+            local key = eq[i];
+            local def = core.ability_def[key];
+            local st = cfg.abilities[key];
+            if (def ~= nil and st ~= nil and st.enabled ~= false) then
+                local t = state.timers[key];
+                local remaining = (t ~= nil and not t.ready) and (t.ready_at - now) or 0;
+                if (remaining < 0) then remaining = 0; end
+                if (remaining == 0 or style == 'icons') then
+                    local el = def.element and data.element_index[def.element] or SHIELD_EL;
+                    local count = (def.element ~= nil and counts ~= nil) and counts[el] or nil;
+                    local item = {
+                        el = el, label = def.name, short = core.short_name(def.name),
+                        color = st.color or colors.recast, count = count,
+                    };
+                    if (remaining > 0) then
+                        item.cooling = true;
+                        item.frame = colors.maneuver_cd;   -- greyed out while it recharges
+                        item.right = core.format_time(remaining, fmt);
+                        item.rshort = core.format_short(remaining);
+                        item.frac = fill_frac(remaining, t.duration, 'fill');
+                        item.dyn_end, item.dyn_total, item.dyn_mode = t.ready_at, t.duration, 'fill';
+                    elseif (count ~= nil and count == 0) then
+                        item.needs = true;   -- ready, but it cannot fire without its maneuver
+                        item.frame = colors.warn;
+                        item.dim = true;
+                        item.frac = 0;
+                        item.need = data.elements[el].name;
+                    else
+                        item.frac = 1;
+                        item.flash = cfg.alerts.flash and t ~= nil and t.ready and (now - (t.ready_since or now)) < 3;
+                    end
+                    chips[#chips + 1] = item;
+                end
+            end
+        end
+        if (#chips > 0) then
+            table.insert(ab_rows, 1, { kind = 'chips', items = chips, timed = (style == 'icons') });
+        end
+    end
 
     -- Job ability recasts ------------------------------------------------------------------------
     local sec_ja = { key = 'recasts', rows = {} };
@@ -1518,13 +1661,26 @@ function core.build_view(state, cfg, now, env)
         end
         if (ac.show_mp and env.pet_mpp ~= nil) then
             local mp = env.pet_mpp;
+            local low_mp = tonumber(ac.low_mp) or 0;
             sec_pet.rows[#sec_pet.rows + 1] = {
                 label = 'Automaton MP', short_label = 'MP', right = core.format_pct(mp),
                 frac = mp / 100, color = colors.pet_mp, thin = true, marks = env.pet_mp_marks,
+                flash = (low_mp > 0 and mp <= low_mp),
+            };
+        end
+        if (ac.show_tp and env.pet_tp ~= nil) then
+            local tp = env.pet_tp;
+            sec_pet.rows[#sec_pet.rows + 1] = {
+                label = 'Automaton TP', short_label = 'TP', right = ('%d'):format(tp),
+                frac = tp / 3000, color = colors.pet_tp or colors.pet_mp, thin = true, marks = TP_MARKS,
             };
         end
     end
 
+    if (env.pet_present) then
+        core.place_pet_buffs(sec_pet, cfg, env.pet_buffs);
+        core.place_pet_target(sec_pet, cfg, env.pet_target);
+    end
     order_sections(view, cfg, { automaton = sec_pet, maneuvers = sec_man, abilities = sec_ab, recasts = sec_ja });
     -- count = rows with something running. Notes ("Overload unknown since load") are counted apart, so
     -- on their own they neither keep a "hide when empty" window up nor replace the preview bars.
@@ -1552,7 +1708,9 @@ end
 --[[
 * Sample rows used while positioning the window (unlocked + nothing running) and for /pupt test.
 --]]
-function core.demo_view(cfg, now)
+local DEMO_TARGET = { name = 'Goblin Pathfinder', hpp = 73, claim = 'free' };
+
+function core.demo_view(cfg, now, buffs)
     local fmt = cfg.hud.time_format;
     local mode = cfg.hud.fill_mode;
     local colors = cfg.colors;
@@ -1586,6 +1744,34 @@ function core.demo_view(cfg, now)
         { label = 'Flashbulb',      right = core.format_time(23, fmt), frac = fill_frac(23, 45, mode), color = ab('flashbulb') },
         { label = 'Economizer',     right = core.format_time(131, fmt), frac = fill_frac(131, 180, mode), color = ab('economizer') },
     } };
+    local style = cfg.abilityview.style;
+    if (style ~= 'bars') then
+        -- Sample icons: Provoke ready (2 Fire up), Shock Absorber ready but unpowered, Flashbulb and
+        -- Economizer cooling down (the last two as bars with 'ready', which keeps cooling ones there).
+        local function chip(key, element, extra)
+            local d = core.ability_def[key];
+            local c = { el = element, label = d.name, short = core.short_name(d.name), color = ab(key), frac = 1 };
+            for k, v in pairs(extra) do c[k] = v; end
+            return c;
+        end
+        local function cool(key, element, left)
+            local d = core.ability_def[key];
+            return chip(key, element, { cooling = true, frame = colors.maneuver_cd, right = core.format_time(left, fmt), rshort = core.format_short(left),
+                frac = fill_frac(left, d.cooldown, 'fill'), count = 1 });
+        end
+        local items = {
+            chip('provoke', 1, { count = 2 }),
+            chip('shock_absorber', 4, { needs = true, frame = colors.warn, dim = true, frac = 0, count = 0, need = 'Earth' }),
+        };
+        if (style == 'icons') then
+            table.insert(items, 2, cool('flashbulb', 7, 23));
+            items[#items + 1] = cool('economizer', 8, 131);
+            abil.rows = {};
+        else
+            table.remove(abil.rows, 1);   -- (Provoke is ready, so it is an icon)
+        end
+        table.insert(abil.rows, 1, { kind = 'chips', items = items, timed = (style == 'icons') });
+    end
     local rec = { key = 'recasts', rows = {
         { label = 'Repair', right = core.format_time(74, fmt), frac = fill_frac(74, 180, mode), color = colors.recast },
     } };
@@ -1596,6 +1782,11 @@ function core.demo_view(cfg, now)
     if (cfg.automaton ~= nil and cfg.automaton.show_mp) then
         pet.rows[#pet.rows + 1] = { label = 'Automaton MP', right = '41%', frac = 0.41, color = colors.pet_mp, thin = true };
     end
+    if (cfg.automaton ~= nil and cfg.automaton.show_tp) then
+        pet.rows[#pet.rows + 1] = { label = 'Automaton TP', right = '1450', frac = 1450 / 3000, color = colors.pet_tp or colors.pet_mp, thin = true, marks = TP_MARKS };
+    end
+    core.place_pet_buffs(pet, cfg, buffs);
+    core.place_pet_target(pet, cfg, DEMO_TARGET);
     -- Says what these bars are, so nobody takes them for real timers on the first run.
     local view = { header = cfg.hud.show_header and 'Automaton (preview)' or 'Sample bars (/pupt lock)', sections = {}, count = 0, demo = true };
     order_sections(view, cfg, { automaton = pet, maneuvers = man, abilities = abil, recasts = rec });

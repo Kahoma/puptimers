@@ -2,9 +2,13 @@
 
 A small, movable, resizable timer window for Puppetmaster:
 
-- **Automaton ability cooldowns** – a bar starts the moment your automaton uses an attachment or
-  frame ability (Economizer, Mana Converter, Flashbulb, Provoke/Strobe, Shock Absorber, Shield Bash …)
-  and disappears when it is ready again, with a chat (and optional sound) alert.
+- **Automaton ability cooldowns** – the abilities your automaton's setup gives it (Economizer, Mana
+  Converter, Flashbulb, Provoke/Strobe, Shock Absorber, Shield Bash …) are small icons that wear the
+  icon and colour of the maneuver that powers them. Use one and its icon greys out and refills as it
+  recharges, with its time under it; when it is ready it is filled in again, with a chat (and
+  optional sound) alert. Prefer bars? Switch the style on the Automaton tab.
+- **Automaton buffs** – the effects on your automaton (Protect, Shell, Haste, Regen ... and
+  debuffs, with a red frame) as icons next to its bars, in the style you pick (or not shown).
 - **Maneuvers** – a row of coloured element icons (oldest on the left = the one a 4th maneuver
   replaces), each with its time left underneath, one shared Maneuver recast bar under the row, and
   an OVERLOADED countdown.
@@ -17,8 +21,8 @@ A small, movable, resizable timer window for Puppetmaster:
 - **Job ability recasts** – Activate, Repair and Deus Ex Automata (plus optional Deactivate,
   Ventriloquy, Role Reversal, Overdrive …), shown **only while they are on cooldown**. The Repair bar
   shows the Automaton Oil in your ammo slot.
-- Optional **automaton HP and MP** bars with Puppetmaster marks (where Economizer, Mana Converter and
-  Replicator fire).
+- Optional **automaton HP, MP and TP** bars with Puppetmaster marks (where Economizer, Mana Converter
+  and Replicator fire, and 1000 TP).
 - Only things that are actually running are shown; the window hides itself when nothing is.
 - Everything is configurable in game with **`/pupt`**, saved per character, with **profiles** you can
   share between characters.
@@ -40,9 +44,11 @@ never performs an action for you. See [What PupTimers reads](#what-puptimers-rea
 
 ## First-time setup (30 seconds)
 
-1. The first time you are on Puppetmaster, the window is **unlocked** and shows sample bars
-   (headed "Sample bars (/pupt lock)"). On another job, `/pupt unlock` opens the settings window,
-   and the timer window shows while it is open.
+1. The first time you are on Puppetmaster, the window is **unlocked**. Open `/pupt`: while the
+   settings window is open, the idle window shows sample bars (headed "Sample bars (/pupt lock)")
+   so you can place it. With the settings closed it shows only a small "PupTimers" label until
+   something runs, so it never gets in the way after a Deactivate. On another job, `/pupt unlock`
+   opens the settings window, and the timer window shows while it is open.
 2. Drag it where you want it. Drag its **lower-right corner** to change the width (the height
    follows the bars).
 3. Type `/pupt lock`. Locked, it is click-through and only appears when something is running.
@@ -187,11 +193,15 @@ clock, so between reports the estimate can be off by about one tick.
 
 Once the setup is read from the game:
 
-- **Unpowered abilities:** a dim line under the maneuver icons names equipped abilities that cannot
-  fire because their maneuver is not up, e.g. "Unpowered: Provoke (Fire)" (in a narrow window:
-  "Needs Fire"). An optional alert (off by default) tells you when losing a maneuver leaves one
-  unpowered. Both are on the Maneuvers tab.
-- **READY bars** (if you keep them on screen) say what they need, e.g. "needs Fire".
+- **Ability icons** show what each one needs (see [Automaton ability icons](#automaton-ability-icons)):
+  an icon that is ready but has no maneuver of its element up is dim with an orange dot and an
+  orange name.
+- **Unpowered abilities (bar style):** with the bar style, a dim line under the maneuver icons names
+  equipped abilities that cannot fire because their maneuver is not up, e.g. "Unpowered: Provoke
+  (Fire)" (in a narrow window: "Needs Fire"). The icon styles say it on the icons instead. An optional
+  alert (off by default) tells you when losing a maneuver leaves one unpowered. Both are on the
+  Maneuvers tab.
+- **READY bars** (bar style, if you keep them on screen) say what they need, e.g. "needs Fire".
 - **Maneuvers an attachment used up** are explained in chat, because the game shows nothing:
   Economizer (all Dark), Replicator (all Wind), Eraser (every maneuver on current server code, Light
   ones on older code), Flame Holder (Fire, for the automaton's weapon skill), Ice Maker (Ice, for its
@@ -205,14 +215,76 @@ Once the setup is read from the game:
 - **Profiles can follow the frame:** on the Profiles tab, tick "Load the profile chosen below when
   the automaton's frame changes" and pick a profile for each frame.
 
-## Automaton HP, MP and Repair
+## Automaton ability icons
 
-Optional thin **HP and MP bars** for your automaton (Automaton tab), with marks while the matching
+The abilities your automaton can use (read from its setup when you zone and with each maneuver) are
+drawn as one row of icons. Each ability wears the **icon and colour of the maneuver that powers it**,
+so the icon shows what it needs: Fire for Provoke and Reactive Shield, Light for Eraser and
+Flashbulb, Wind for Replicator, Earth for Shock Absorber, Dark for Mana Converter and Economizer.
+Shield Bash needs no maneuver and has a grey shield.
+
+- **Ready:** filled in with its colour, with its name under it. One white dot per maneuver of its
+  element that is up, in a dark badge on the icon's top-right corner (turn the dots off if you like).
+- **Ready but no maneuver of its element is up:** dim, an orange dot and an orange name. It cannot
+  fire yet.
+- **Used:** the frame greys out and the icon empties, then refills as the cooldown runs, with the
+  time left under the name (or instead of the name). It is filled in again when it is ready, and
+  flashes for a moment (Alerts tab: Flash).
+- A window too narrow for the row wraps the icons onto more lines.
+
+While your automaton is out the icon row is always there (ready abilities are what it shows), so
+"Hide when nothing is running" only hides the window when the automaton is away. Use the bar style
+if you want it hidden whenever nothing is cooling down.
+
+Styles (Automaton tab → How abilities are shown): **Icons only** (the above), **Icons while ready,
+bars while cooling down** (ready abilities are icons, a used one moves to a bar), or **Bars while
+cooling down** (no icons, as in 1.1). Until the automaton's setup is known, and for abilities you
+added yourself, a cooling ability is a bar whatever the style. Untick **On** in the ability list to
+stop tracking an ability: it gets no icon, bar or alert.
+
+## Automaton buffs
+
+The game gives no list of a pet's status effects, so PupTimers follows them the way the game
+announces them: when a spell or ability lands on your automaton (from you, a healer, an enemy) the
+game sends a message that names the effect, and another when it wears off. Pick how they look
+(Automaton tab → Automaton buffs):
+
+- **Icons under the bars** (default): a tile per effect, in a row under the HP/MP/TP bars.
+- **Small icons on the HP bar**: tiny icons right before the HP percent.
+- **Named pills under the bars**: "Protect", "Haste" ... as coloured pills.
+- **Small icons left of the bars**: a block of tiny icons beside the bars.
+- **Not shown**: nothing is tracked or remembered, and the action/message packets are not read for this.
+
+Common effects have a symbol (shield, double chevron, cross ...); others a dot, or their initials in
+the larger tiles. Debuffs have a red frame and can be left out. Times are only shown if you tick
+**Show an estimated time left** (the usual spells' base duration, marked "~"; gear and the caster's
+skill change the real time, so the icon goes by the game's wears-off message; if that message is missed,
+an effect with a known usual duration is dropped after three times it).
+
+The two small-icon styles need the HP, MP or TP bar on; without one they show the icons under the bars. Needs "Read the game's combat data" (General tab).
+
+Limits: an effect already on your automaton before PupTimers loaded, or before you zoned, is not
+known until it is cast again, and effects are forgotten when the automaton leaves or you zone.
+
+## Automaton HP, MP, TP and Repair
+
+Optional thin **HP, MP and TP bars** for your automaton (Automaton tab). The TP bar runs from 0 to
+3000 with a line at 1000, where its weapon skills become possible. The HP and MP bars have marks while the matching
 maneuvers are up: on the MP bar where Economizer (below 50/40/30% MP with 1/2/3 Dark Maneuvers, as
 tested on HorizonXI) and Mana Converter (below 40/60/65%) will fire, on the HP bar where Replicator
 fires (50%, or 75% with Damage Gauge). If you use them, you can turn off the automaton part of
 another addon's pet bar.
 
+- **Target bar** (off by default): a bar with the name and HP % of the monster your automaton is
+  fighting. It is taken from the automaton's own actions, so it appears once the automaton has
+  attacked or used something on a monster (it needs "Read the game's combat data"), and goes when
+  the monster dies or the automaton has done nothing for 30 seconds. Options: above or below the
+  HP/MP/TP bars, hidden or dim ("Target: none") when there is no target, and orange (instead of
+  red) when a player outside your party and alliance has claimed the monster. It does not show the
+  monster's level or who it is targeting: the game client does not give those to addons reliably.
+- **Low MP warning:** a chat/sound warning when your automaton's MP falls to a % you choose (off by
+  default), once per drop; its MP bar also flashes while it is at or below. It warns again after the
+  MP has been 10 points above that level.
 - **Repair reminder:** a chat/sound reminder when your automaton's HP falls to a % you choose while
   Repair is ready.
 - **Automaton Oil:** the Repair bar shows the oil in your ammo slot and how many more you carry, e.g.
@@ -256,10 +328,11 @@ ability on the Automaton tab.
   automaton on Activate, Deus Ex Automata and when it follows you into a new zone), and "Reset all
   settings". Buttons that cannot be undone (reset, restore defaults, colour schemes, deleting a
   profile, copying settings) ask for a second click.
-- **Automaton** – turn each ability on/off, edit its cooldown and colour, alert on/off, a Test button
+- **Automaton** – how abilities are shown (icons or bars, icon size, names, where the time goes,
+  maneuver dots), then turn each ability on/off, edit its cooldown and colour, alert on/off, a Test button
   (a sample bar; running cooldowns are not changed), add your own abilities, a list of abilities
   your automaton used that are not tracked yet ("Track it" fills in the name: enter the cooldown and
-  press Add), and the HP/MP and Repair options.
+  press Add), the HP/MP/TP and Repair options, and how the automaton's buffs are shown.
 - **Maneuvers** – icons or bars, icon size / symbols / alignment, duration and timer mode, empty
   slots, recast bar, overload warning, "about to expire" warning, the Unpowered line and its alert,
   the used-up maneuver notes, colours.
@@ -269,10 +342,12 @@ ability on the Automaton tab.
 - **Recasts** – which job abilities to show and alert on. The times are the game's own recast
   timers. (Deus Ex Automata is on the HorizonXI wiki, but no patch note confirms it; if the server
   does not have it, its bar simply never appears.)
-- **Appearance** – overall size, bar height/spacing, padding, rounding, opacity, width/position, time
+- **Appearance** – overall size, text size and text padding (the gap between a bar's edge and its
+  text), bar height/spacing, window padding, rounding, opacity, width/position, time
   format (1:05 or 65s), bars that empty or fill, sort order, section order, grow up or down, hide
   during cutscenes, and colours (including **Colour-blind friendly** and **High contrast** schemes).
-- **Alerts** – chat message, sound (any `.wav` you drop in `sounds\`), optional READY bars.
+- **Alerts** – chat message, sound (any `.wav` you drop in `sounds\`), optional READY bars (bar
+  style), flashing of READY bars and icons.
 - **Profiles** – save, load and delete profiles, pick one per automaton frame, and copy another
   character's settings.
 
@@ -304,8 +379,10 @@ PupTimers is built to stay out of the way in busy fights and crowded zones:
 - Drawing the timer window creates no Lua garbage, so it never makes the garbage collector work
   harder frame after frame. The list of bars is rebuilt 10 times a second, and the bars still move
   smoothly in between.
-- Everyone else's actions are skipped after a 4-byte check, and other people's chat lines after a
-  couple of plain text searches. Only your own and your automaton's lines are read in full.
+- Everyone else's actions are skipped after a 4-byte check for ability tracking, and other people's
+  chat lines after a couple of plain text searches. Only your own and your automaton's lines are read
+  in full. With the automaton's buffs shown, the target list of other actions is also scanned for
+  your automaton (a few microseconds each, no garbage); "Not shown" turns that off.
 - Game memory (buffs, recasts, automaton) is read 10 times a second; gear and the oil in your ammo
   slot every 2 seconds (the inventory is only counted again when the game says it changed).
 - On any other job PupTimers only checks your job, name and status (to notice when you are back on
@@ -324,12 +401,13 @@ already receives; PupTimers only looks at it.
 
 | What | Why |
 |---|---|
-| Incoming action packets (0x028) | your automaton's abilities and your maneuvers (with their overload chance). Everyone else's are skipped after a 4-byte id check. |
+| Incoming action packets (0x028) | your automaton's abilities and your maneuvers (with their overload chance), and what your automaton targeted (for the target bar). Everyone else's are skipped after a 4-byte id check for that. |
+| Incoming action packets (0x028) and battle messages (0x029), only while your automaton is out, its buffs are shown and "Read the game's combat data" is on | the effects that land on or wear off your automaton (the target list is read; nothing else about other players' actions is kept) |
 | Incoming status timers (0x063, type 9) | the end times of your own buffs (maneuvers, Overload) |
 | Incoming automaton data (0x044) | your automaton's frame, head, attachments, HP/MP and stats |
 | The arrival of your stats packet (0x061) | to know when your stats in memory were last sent |
 | Incoming chat lines | "<automaton> uses …" and overload lines, as a backup and for abilities you add |
-| Memory: your own job, buffs, recasts, name and entity, your MP and stats, your automaton's entity and MP % | timers, recasts, names, the automaton being out, cutscenes, the HP/MP bars |
+| Memory: your own job, buffs, recasts, name and entity, your MP and stats, your automaton's entity, MP % and TP, and (with the target bar on) the name, HP % and claim of the monster it is fighting, and your party's ids | timers, recasts, names, the automaton being out, cutscenes, the HP/MP/TP bars |
 | Memory: your equipped items and the Automaton Oil in your inventory | overload gear and the Repair oil helper |
 | One read-only clock signature (the same one XIUI uses) | the server time for buff end times |
 | Its own settings file, through Ashita's settings library (which loads it as Lua, as for every addon that uses the library) | its settings |
@@ -349,7 +427,7 @@ marked **~** are PupTimers' estimate; recasts and buff times are the game's.
 ## Troubleshooting
 
 - **No bars at all:** `/pupt status` — PUP must be your main or support job (PupTimers tracks
-  nothing on other jobs). `/pupt unlock` shows sample bars.
+  nothing on other jobs). `/pupt unlock` shows sample bars while the settings window is open.
 - **Window off screen:** `/pupt resetpos`.
 - **An ability never shows up:** `/pupt debug`, then watch chat when your automaton uses it.
   Abilities that are not in the list appear under "Seen from your automaton but not tracked"
@@ -373,6 +451,7 @@ puptimers/
   pt_setup.lua    the automaton's setup from the game (packet 0x044)
   pt_profiles.lua settings profiles and copying settings between characters
   pt_gear.lua     gear that changes overload
+  pt_petfx.lua    effects on the automaton (from action and battle message packets)
   pt_data.lua     ability / attachment / maneuver / recast / gear data and default settings
   pt_ui.lua       timer window and settings window
   sounds/         ready.wav, chime.wav (add your own .wav files here)

@@ -72,8 +72,8 @@ data.abilities = {
     { key = 'reactive_shield', name = 'Reactive Shield', cooldown = 60,  element = 'fire',  source = 'Reactive Shield (60s on current server code and the HorizonXI wiki; 65s on older code)', skill_id = 2031, att = 6 },
     { key = 'replicator',      name = 'Replicator',      cooldown = 60,  element = 'wind',  source = 'Replicator (uses up your Wind Maneuvers)', skill_id = 2132, att = 71, consumes = true },
     { key = 'shock_absorber',  name = 'Shock Absorber',  cooldown = 180, element = 'earth', source = 'Shock Absorber',                 skill_id = 1946, att = 97 },
-    { key = 'mana_converter',  name = 'Mana Converter',  cooldown = 180, element = 'dark',  source = 'Mana Converter (fires at low automaton MP with Dark Maneuvers up)', skill_id = 1948, att = 226, aliases = { 'Mana-Converter', 'Mana Convertor' }, color = { 0.33, 0.45, 0.92, 1.0 } },
-    { key = 'economizer',      name = 'Economizer',      cooldown = 180, element = 'dark',  source = 'Economizer (fires at low automaton MP with Dark Maneuvers up; uses them up)', skill_id = 2068, att = 230, consumes = true, aliases = { 'Economiser' }, spawn_cooldown = 60, color = { 0.68, 0.32, 0.80, 1.0 } },
+    { key = 'mana_converter',  name = 'Mana Converter',  cooldown = 180, element = 'dark',  source = 'Mana Converter (fires at low automaton MP with Dark Maneuvers up)', skill_id = 1948, att = 226, aliases = { 'Mana-Converter', 'Mana Convertor' } },
+    { key = 'economizer',      name = 'Economizer',      cooldown = 180, element = 'dark',  source = 'Economizer (fires at low automaton MP with Dark Maneuvers up; uses them up)', skill_id = 2068, att = 230, consumes = true, aliases = { 'Economiser' }, spawn_cooldown = 60 },
     { key = 'shield_bash',     name = 'Shield Bash',     cooldown = 180, element = nil,     source = 'Valoredge Frame',                skill_id = 1944, frame = 0x21 },
     -- Not obtainable on HorizonXI (no wiki page or hidden): kept for other servers.
     { key = 'disruptor',       name = 'Disruptor',       cooldown = 60,  element = 'dark',  source = 'Disruptor (not on HorizonXI)',      skill_id = 2747, horizon = false },
@@ -207,7 +207,7 @@ function data.default_settings()
     end
 
     local s = {
-        version = 2,
+        version = 3,
 
         hud = {
             visible             = true,
@@ -216,6 +216,8 @@ function data.default_settings()
             y                   = 260,
             width               = 230,
             scale               = 1.0,     -- overall size multiplier (text + bars)
+            text_scale          = 1.0,     -- text size on top of that (bars grow taller if the text needs the room)
+            text_pad            = 4,       -- gap between a bar's edge and its text
             bar_height          = 18,
             bar_spacing         = 3,
             padding             = 6,
@@ -253,11 +255,20 @@ function data.default_settings()
             marker        = { 1.00, 1.00, 1.00, 0.85 },
             pet_hp        = { 0.32, 0.76, 0.42, 1.00 },
             pet_mp        = { 0.32, 0.55, 0.95, 1.00 },
+            pet_tp        = { 0.30, 0.82, 0.78, 1.00 },
+            pet_target       = { 0.86, 0.30, 0.28, 1.00 },   -- what the automaton is fighting
+            pet_target_other = { 0.95, 0.52, 0.12, 1.00 },   -- ... when someone outside your party has claimed it
         },
 
         automaton = {
             show_hp   = false,  -- thin automaton HP bar (off by default: other addons often show one)
             show_mp   = false,  -- thin automaton MP bar
+            show_tp   = false,  -- thin automaton TP bar (0-3000, a line marks 1000)
+            show_target = false, -- a bar for what the automaton is fighting (its name and HP %)
+            target_place = 'top',   -- 'top' (above its HP/MP/TP bars) or 'bottom' (below them)
+            target_empty = 'hide',  -- with no target: 'hide' the row or show it 'dim' ("Target: none")
+            target_claim = true,    -- colour the bar orange when someone outside your party has claimed the target
+            low_mp = 0,         -- warn (chat/sound) when the automaton's MP falls to this % (0 = off)
             repair_at = 0,      -- remind to Repair when the automaton's HP falls to this % and Repair is ready (0 = off)
             deactivate_hint = true, -- while Activate cools down: say when Deactivate would reset it (automaton at full HP)
             oil       = true,   -- show the Automaton Oil in the ammo slot on the Repair bar, warn when there is none
@@ -336,6 +347,26 @@ function data.default_settings()
 
         jobabilities = {},   -- filled below from data.job_abilities
 
+        -- How the automaton's equipped abilities are shown. Each one wears the icon and colour of the
+        -- maneuver that powers it (Shield Bash needs none: a shield, grey).
+        abilityview = {
+            style     = 'icons',   -- 'bars' (a bar while cooling down), 'ready' (icons while ready, bars while
+                                   -- cooling down) or 'icons' (icons only: grey and refilling while cooling down)
+            icon_size = 24,
+            names     = true,      -- the ability's name under its icon
+            time      = 'below',   -- while cooling down: 'below' (under the name) or 'replace' (instead of the name)
+            dots      = true,      -- a dot per maneuver of its element that is up
+        },
+
+        -- The automaton's buffs and debuffs (followed from the game's messages; see pt_petfx.lua).
+        petbuffs = {
+            style     = 'strip',   -- 'off' | 'inline' (small icons on the HP bar) | 'strip' (icons under the bars)
+                                   -- | 'chips' (named pills under the bars) | 'column' (small icons left of the bars)
+            icon_size = 22,        -- strip icon size (inline / column icons are about half of it)
+            debuffs   = true,      -- show debuffs too (red frame)
+            estimates = false,     -- show an estimated time left (~4:12) for spells whose usual duration is known
+        },
+
         alerts = {
             chat        = true,
             sound       = false,
@@ -384,8 +415,8 @@ end
 
 --[[
 * Colour schemes. 'default' is the defaults above; the others replace the window colours, the
-* element colours and the automaton ability colours (abilities take their element's colour, the
-* MP abilities and Shield Bash get their own).
+* element colours and the automaton ability colours (abilities take their element's colour, so the
+* colour says which maneuver powers them; Shield Bash needs none and gets its own).
 --]]
 local function rgb(hex, a)
     return { tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255, a or 1.0 };
@@ -400,13 +431,14 @@ data.palettes = {
             ready = rgb('56B4E9'), warn = rgb('E69F00'), recast = rgb('E69F00'), maneuver_cd = rgb('999999'),
             overload = rgb('D55E00'), overload_safe = rgb('56B4E9'), overload_low = rgb('F0E442'),
             overload_mid = rgb('E69F00'), overload_high = rgb('D55E00'), marker = rgb('FFFFFF', 0.9),
-            pet_hp = rgb('009E73'), pet_mp = rgb('0072B2'),
+            pet_hp = rgb('009E73'), pet_mp = rgb('0072B2'), pet_tp = rgb('F0E442'),
+            pet_target = rgb('D55E00'), pet_target_other = rgb('E69F00'),
         },
         elements = {
             fire = rgb('D55E00'), ice = rgb('56B4E9'), wind = rgb('009E73'), earth = rgb('E69F00'),
             thunder = rgb('CC79A7'), water = rgb('0072B2'), light = rgb('F0E442'), dark = rgb('8C8C8C'),
         },
-        special = { mana_converter = rgb('0072B2'), economizer = rgb('CC79A7'), shield_bash = rgb('BBBBBB') },
+        special = { shield_bash = rgb('BBBBBB') },
     },
     -- Brighter, fully saturated colours on a darker, more solid bar background.
     contrast = {
@@ -416,13 +448,14 @@ data.palettes = {
             ready = rgb('30D158'), warn = rgb('FF9F0A'), recast = rgb('FFD60A'), maneuver_cd = rgb('AEAEB2'),
             overload = rgb('FF453A'), empty = { 0.45, 0.45, 0.50, 0.75 }, overload_safe = rgb('30D158'),
             overload_low = rgb('FFD60A'), overload_mid = rgb('FF9F0A'), overload_high = rgb('FF453A'),
-            marker = rgb('FFFFFF'), pet_hp = rgb('30D158'), pet_mp = rgb('0A84FF'),
+            marker = rgb('FFFFFF'), pet_hp = rgb('30D158'), pet_mp = rgb('0A84FF'), pet_tp = rgb('5AC8FA'),
+            pet_target = rgb('FF453A'), pet_target_other = rgb('FF9F0A'),
         },
         elements = {
             fire = rgb('FF453A'), ice = rgb('64D2FF'), wind = rgb('30D158'), earth = rgb('D4A84B'),
             thunder = rgb('BF5AF2'), water = rgb('0A84FF'), light = rgb('FFF59D'), dark = rgb('9E9EA6'),
         },
-        special = { mana_converter = rgb('0A84FF'), economizer = rgb('BF5AF2'), shield_bash = rgb('D1D1D6') },
+        special = { shield_bash = rgb('D1D1D6') },
     },
 };
 

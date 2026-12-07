@@ -13,7 +13,7 @@
 
 addon.name    = 'puptimers';
 addon.author  = 'Kahoma';
-addon.version = '1.1.1';
+addon.version = '1.2.0';
 addon.desc    = 'Puppetmaster helper: automaton ability cooldowns, maneuvers and PUP recasts.';
 addon.link    = 'https://github.com/Kahoma/puptimers';
 
@@ -27,11 +27,14 @@ local gear     = require('pt_gear');
 local ui       = require('pt_ui');
 local profiles = require('pt_profiles');
 local setup    = require('pt_setup');
+local petfx    = require('pt_petfx');
 
 local POLL_INTERVAL     = 0.1;    -- seconds between reads of buffs / recasts / pet
 local SAVE_DELAY        = 1.0;    -- seconds to wait after the last change before writing settings
 local PET_GRACE         = 3.0;    -- seconds the automaton must be gone before it counts as deactivated
 local SPAWN_DEDUPE      = 3.0;    -- signals of one activation within this many seconds are one activation
+local TARGET_STALE      = 30.0;   -- the automaton's target is let go after this long without an action of its own
+local TARGET_POLL       = 0.25;   -- the claim is read this often x4 (name and HP every poll)
 local ZONE_RESPAWN      = 10.0;   -- an automaton appearing this soon after zoning is the re-created one
 local SPAWN_PENDING_FOR = 5.0;    -- how long an Activate recast waits for its automaton to appear
 local GEAR_INTERVAL     = 2.0;    -- seconds between checks of gear and Automaton Oil
@@ -45,6 +48,10 @@ local pt = {
     ov       = ov.new(),           -- overload / burden estimator
     ov_last  = nil,                -- { el, time } last maneuver fed to the estimator (dedupe)
     gear     = { thresh = 0, suppress = false, items = {}, wearing = {}, checked_at = -100 },
+    petfx    = petfx.new(),        -- effects on the automaton (from action / battle message packets)
+    pet_target = { id = 0, at = 0, pet = 0, next = 0 },   -- what the automaton last acted on (server id), see poll_pet_target
+    petfx_ev = petfx.new_events(), -- reused packet result
+    petfx_pet = 0,                 -- the automaton id the effects belong to
     setup    = setup.new(),        -- the automaton's head, frame, attachments, HP/MP and stats (packet 0x044)
     kit      = { known = false },  -- what the setup means for PupTimers (rebuilt when the setup changes)
     game     = {
@@ -108,12 +115,30 @@ local function sanitize(cfg)
             cfg[section] = dv;
         end
     end
-    for _, section in ipairs({ 'hud', 'colors', 'names', 'detect', 'maneuvers', 'overload', 'alerts', 'behavior', 'profiles', 'automaton' }) do
+    for _, section in ipairs({ 'hud', 'colors', 'names', 'detect', 'maneuvers', 'overload', 'alerts', 'behavior', 'profiles', 'automaton', 'abilityview', 'petbuffs' }) do
         fill(cfg[section], d[section]);
     end
     local tm = cfg.maneuvers.timer_mode;
     if (tm ~= 'auto' and tm ~= 'game' and tm ~= 'flat') then
         cfg.maneuvers.timer_mode = 'auto';
+    end
+    local av = cfg.abilityview;
+    if (av.style ~= 'bars' and av.style ~= 'ready' and av.style ~= 'icons') then
+        av.style = d.abilityview.style;
+    end
+    if (av.time ~= 'below' and av.time ~= 'replace') then
+        av.time = d.abilityview.time;
+    end
+    local ac = cfg.automaton;
+    if (ac.target_place ~= 'top' and ac.target_place ~= 'bottom') then
+        ac.target_place = d.automaton.target_place;
+    end
+    if (ac.target_empty ~= 'hide' and ac.target_empty ~= 'dim') then
+        ac.target_empty = d.automaton.target_empty;
+    end
+    local pbs = cfg.petbuffs.style;
+    if (pbs ~= 'off' and pbs ~= 'inline' and pbs ~= 'strip' and pbs ~= 'chips' and pbs ~= 'column') then
+        cfg.petbuffs.style = d.petbuffs.style;
     end
     if (cfg.hud.grow ~= 'down' and cfg.hud.grow ~= 'up') then
         cfg.hud.grow = 'down';
@@ -134,6 +159,33 @@ local function sanitize(cfg)
     end
     fill_entries(cfg.overload.gear, d.overload.gear);
     fill_entries(cfg.jobabilities, d.jobabilities);
+end
+
+-- 1.2: an ability wears the colour of the maneuver that powers it, so Mana Converter and Economizer
+-- (Dark) lose the blue and magenta they had in 1.1 (the default colours and the two colour schemes).
+-- Only a colour still exactly at one of those changes; one picked by hand stays.
+local OLD_ABILITY_COLORS = {
+    mana_converter = { { 0.33, 0.45, 0.92 }, { 0x00 / 255, 0x72 / 255, 0xB2 / 255 }, { 0x0A / 255, 0x84 / 255, 0xFF / 255 } },
+    economizer     = { { 0.68, 0.32, 0.80 }, { 0xCC / 255, 0x79 / 255, 0xA7 / 255 }, { 0xBF / 255, 0x5A / 255, 0xF2 / 255 } },
+};
+local function fix_old_ability_colors(ab)
+    if (type(ab) ~= 'table') then
+        return;
+    end
+    local dark = data.elements[data.element_index.dark].color;
+    for key, olds in pairs(OLD_ABILITY_COLORS) do
+        local s = rawget(ab, key);
+        local c = (type(s) == 'table') and rawget(s, 'color') or nil;
+        if (type(c) == 'table') then
+            for _, old in ipairs(olds) do
+                if (math.abs((tonumber(c[1]) or -1) - old[1]) < 0.005 and math.abs((tonumber(c[2]) or -1) - old[2]) < 0.005
+                    and math.abs((tonumber(c[3]) or -1) - old[3]) < 0.005) then
+                    s.color = { dark[1], dark[2], dark[3], tonumber(c[4]) or 1.0 };
+                    break;
+                end
+            end
+        end
+    end
 end
 
 -- One-time changes for settings saved by an older version (settings.version).
@@ -159,6 +211,10 @@ local function migrate(cfg)
             rs.cooldown = 60;
         end
         cfg.version = 2;
+    end
+    if (v < 3) then
+        fix_old_ability_colors(rawget(cfg, 'abilities'));
+        cfg.version = 3;
     end
 end
 
@@ -326,6 +382,62 @@ function pt.effective_player_name()
         return o;
     end
     return pt.game.player_name or '';
+end
+
+-- The abilities the automaton's setup gives it (keys, in the order of data.abilities); empty until
+-- the setup is known. Rebuilt only when the setup changes (rebuild_kit makes a new kit table).
+local EQUIPPED, EQUIPPED_FOR = {}, nil;
+function pt.equipped_abilities()
+    local kit = pt.kit;
+    if (kit ~= EQUIPPED_FOR) then
+        EQUIPPED, EQUIPPED_FOR = {}, kit;
+        if (kit ~= nil and kit.known) then
+            for _, a in ipairs(data.abilities) do
+                if (a.horizon ~= false and kit.abilities[a.key]) then
+                    EQUIPPED[#EQUIPPED + 1] = a.key;
+                end
+            end
+        end
+    end
+    return EQUIPPED;
+end
+
+-- The automaton's buffs and debuffs to show (nil when the feature is off or there are none). The list
+-- is rebuilt only when an effect changed, an option changed, or (with estimates) a second passed.
+local PETFX_OPTS = { debuffs = true, estimates = false, max = 12, format = 'mss' };
+local PETFX_CACHE = { seq = -1, fx = nil, debuffs = nil, estimates = nil, format = nil, sec = -1, items = nil };
+function pt.pet_buff_items(now)
+    local pb = pt.settings.petbuffs;
+    local fx = pt.petfx;
+    if (pb.style == 'off' or pt.stopped.petfx) then
+        petfx.clear(fx);   -- not followed any more: whatever was known would go stale
+        return nil;
+    end
+    -- Hidden as soon as the automaton's entity is gone (as its HP/MP bars are), not only after the few
+    -- seconds' grace before it counts as deactivated; the effects are forgotten once it does.
+    if (fx.n == 0 or not pt.game.pet_present or pt.game.pet_hpp == nil) then
+        return nil;
+    end
+    local fmt = pt.settings.hud.time_format;
+    local sec = math.floor(now / (pb.estimates and 1 or 15));   -- (also lets an effect past its backstop time drop out)
+    local c = PETFX_CACHE;
+    if (c.fx ~= fx or c.seq ~= fx.seq or c.debuffs ~= pb.debuffs or c.estimates ~= pb.estimates or c.format ~= fmt or c.sec ~= sec) then
+        PETFX_OPTS.debuffs, PETFX_OPTS.estimates, PETFX_OPTS.format = pb.debuffs, pb.estimates, fmt;
+        local items = petfx.items(fx, PETFX_OPTS, now);   -- (may drop an effect long past its end: seq changes)
+        c.fx, c.seq, c.debuffs, c.estimates, c.format, c.sec, c.items = fx, fx.seq, pb.debuffs, pb.estimates, fmt, sec, items;
+    end
+    return c.items;
+end
+
+-- Sample effects for the preview and /pupt test (nil when the buff display is off).
+function pt.pet_buff_sample(now)
+    local pb = pt.settings.petbuffs;
+    if (pb.style == 'off') then
+        return nil;
+    end
+    PETFX_OPTS.debuffs, PETFX_OPTS.estimates = pb.debuffs, pb.estimates;
+    PETFX_OPTS.format = pt.settings.hud.time_format;
+    return petfx.sample(PETFX_OPTS, now);   -- (a fresh list: the preview is not cached)
 end
 
 function pt.effective_pet_name()
@@ -706,6 +818,8 @@ local function automaton_spawned(now, activated)
     end
     pt.spawned_at = now;
     pt.spawn_pending = nil;
+    petfx.clear(pt.petfx);   -- a new automaton starts without effects
+    pt.pet_target.id = 0;
     -- The server builds a brand-new automaton every time (Activate, Deus Ex Automata, zoning), so
     -- the old automaton's cooldown bars no longer apply. Newer server code puts its abilities on
     -- cooldown as it is built, zoning included: the abilities ticked "On act." start here.
@@ -727,6 +841,8 @@ local function mark_zoning()
     if (not pt.zoned) then
         pt.zoned = true;
         pt.zone_had_pet = (pt.state.pet.present == true);
+        petfx.clear(pt.petfx);   -- effects do not survive the zone for a re-created automaton
+        pt.pet_target.id = 0;    -- nor does what it was fighting
     end
 end
 
@@ -916,6 +1032,8 @@ local function reset_tracking()
     pt.buff_ends, pt.buff_ends_at = nil, nil;
     pt.spawned_at, pt.spawn_pending = nil, nil;
     pt.setup, pt.kit, pt.kit_frame = setup.new(), { known = false }, nil;
+    petfx.clear(pt.petfx);
+    pt.pet_target.id = 0;
     pt.stats_at = nil;
     reset_oil();
 end
@@ -1001,12 +1119,24 @@ local function poll_pet(now, g, ent, player)
     g.pet_present = pt.state.pet.present;
     g.pet_name = pt.state.pet.name;
     g.pet_id = g.pet_present and (pt.state.pet.id or 0) or 0;
+    if (pt.petfx_pet ~= g.pet_id) then
+        pt.petfx_pet = g.pet_id;   -- another automaton, or none: its effects are not this one's
+        petfx.clear(pt.petfx);
+    end
     if (info ~= nil) then
         g.pet_hpp = tonumber(info.hpp);
         local okm, mpp = pcall(player.GetPetMPPercent, player);
         g.pet_mpp = okm and tonumber(mpp) or nil;
+        g.pet_tp = nil;
+        if (pt.settings.automaton.show_tp) then
+            local okt, tp = pcall(player.GetPetTP, player);
+            tp = okt and tonumber(tp) or nil;
+            if (tp ~= nil and tp >= 0 and tp <= 3000) then
+                g.pet_tp = math.floor(tp);   -- anything else is not a TP value: no bar rather than a wrong one
+            end
+        end
     else
-        g.pet_hpp, g.pet_mpp = nil, nil;
+        g.pet_hpp, g.pet_mpp, g.pet_tp = nil, nil, nil;
     end
     if (info ~= nil and info.name ~= pt.settings.names.last_pet) then
         pt.settings.names.last_pet = info.name;
@@ -1038,6 +1168,82 @@ local function poll_pet(now, g, ent, player)
         pt.spawn_pending = nil;
     end
     return info;
+end
+
+--[[
+* What the automaton is fighting, for the target bar. The target is the one its own latest action named
+* (action packet 0x028 with the automaton as the actor, noted in note_pet_target): a monster, not a
+* player (Cure and the like name a player). Its name, HP % and claim are read from the entity list a
+* few times a second. Dropped when the monster is gone or dead, the automaton changed or went, or it
+* has not acted for TARGET_STALE seconds. g.pet_target is nil with no target.
+--]]
+local TARGET_VIEW = { name = '', hpp = 0, claim = nil };
+-- Who has claimed a monster: 'free', 'mine' (you or your party / alliance) or 'other'; nil when unreadable.
+local function read_claim(ent)
+    local cid = tonumber(ent.ClaimStatus);
+    if (cid == nil) then
+        return nil;
+    end
+    cid = cid % 65536;   -- the claimer's id (low 16 bits, as the game's own target window reads it)
+    if (cid == 0) then
+        return 'free';
+    end
+    local party = AshitaCore:GetMemoryManager():GetParty();
+    for i = 0, 17 do
+        if (party:GetMemberIsActive(i) == 1 and (tonumber(party:GetMemberServerId(i)) or 0) % 65536 == cid) then
+            return 'mine';
+        end
+    end
+    return 'other';
+end
+
+local function poll_pet_target(now, g)
+    local t = pt.pet_target;
+    g.pet_target = nil;
+    if (not pt.settings.automaton.show_target or not g.pet_present or g.pet_hpp == nil) then
+        t.id = 0;
+        return;
+    end
+    if (t.pet ~= g.pet_id) then
+        t.id = 0;   -- another automaton: not its target
+    end
+    if (t.id == 0) then
+        return;
+    end
+    if ((now - t.at) > TARGET_STALE) then
+        t.id = 0;
+        return;
+    end
+    local ent = GetEntity(t.id % 4096);   -- a monster's server id ends in its entity index
+    local name = ent ~= nil and ent.Name or nil;
+    local hpp = ent ~= nil and tonumber(ent.HPPercent) or nil;
+    if (ent == nil or ent.ServerId ~= t.id or type(name) ~= 'string' or name == '' or hpp == nil or hpp <= 0) then
+        t.id = 0;   -- gone, replaced by another monster, or dead
+        return;
+    end
+    local claim = nil;
+    if (pt.settings.automaton.target_claim) then
+        if ((now - t.next) >= TARGET_POLL * 4 or t.claim_for ~= t.id) then
+            t.next, t.claim_for, t.claim = now, t.id, nil;
+            local okc, kind = pcall(read_claim, ent);
+            t.claim = okc and kind or nil;
+        end
+        claim = t.claim;
+    end
+    TARGET_VIEW.name, TARGET_VIEW.hpp, TARGET_VIEW.claim = name, hpp, claim;
+    g.pet_target = TARGET_VIEW;
+end
+
+-- The automaton acted on `id`: that is what it is fighting if it is a monster (their ids are
+-- 0x01zzziii, iii being the entity index; players' ids are smaller).
+local function note_pet_target(id, now)
+    if (id == nil or not pt.settings.automaton.show_target) then
+        return;
+    end
+    if (id >= 0x01000000 and id < 0x02000000 and (id % 4096) < 0x400) then
+        local t = pt.pet_target;
+        t.id, t.at, t.pet = id, now, pt.game.pet_id;
+    end
 end
 
 -- Gear that changes overload, and the Automaton Oil, every few seconds.
@@ -1206,6 +1412,23 @@ local function update_marks_and_hints(g, counts)
     g.deactivate_hint = (pt.settings.automaton.deactivate_hint and kit.known and g.pet_present and
         act ~= nil and act.active and st.max_hp > 0 and st.hp >= st.max_hp and (g.pet_hpp or 0) > 0) or nil;
 
+    -- Low MP warning: once each time the automaton's MP falls to the set %. It only fires after the MP
+    -- has been seen above that level (so a 0 read while the automaton is still being created is no
+    -- alarm), and again after the MP has been 10 points above it.
+    local lm = tonumber(pt.settings.automaton.low_mp) or 0;
+    if (lm > 0 and g.pet_present and g.pet_mpp ~= nil) then
+        if (g.pet_mpp > lm) then
+            if (g.pet_mpp >= lm + 10 or pt.mp_nudged == nil) then
+                pt.mp_nudged = false;   -- armed
+            end
+        elseif (pt.mp_nudged == false) then
+            pt.mp_nudged = true;
+            alert(('Automaton MP %d%%: running low.'):format(g.pet_mpp), true);
+        end
+    else
+        pt.mp_nudged = nil;   -- off, or no automaton out: armed again from the next reading
+    end
+
     -- Repair reminder: once each time the automaton's HP falls to the set % while Repair is ready.
     local ra = tonumber(pt.settings.automaton.repair_at) or 0;
     if (ra > 0 and g.pet_present and g.pet_hpp ~= nil and g.pet_hpp > 0) then
@@ -1291,11 +1514,12 @@ local function poll(now)
     if (pt.load_msg) then
         pt.load_msg = nil;
         if (not pt.settings.hud.locked and pt.settings.hud.visible) then
-            msg('The timer window is unlocked and shows sample bars: drag it into place, resize it from the lower-right corner, then type /pupt lock. /pupt opens settings.');
+            msg('The timer window is unlocked: open /pupt to see sample bars, drag the window into place and resize it from the lower-right corner, then type /pupt lock.');
         end
     end
 
     local info = poll_pet(now, g, ent, player);
+    poll_pet_target(now, g);
     poll_gear(now);
 
     -- Recasts ----------------------------------------------------------------------------------
@@ -1313,7 +1537,13 @@ end
 
 local function update_timers(now)
     local a = pt.settings.alerts;
-    local fired = core.update_timers(pt.state, now, a.ready_hold, a.keep_ready);
+    -- (an equipped ability's icon flashes for a few seconds when it is ready again, so its timer
+    -- lingers that long; build_view still draws READY bars only for the time the user asked for)
+    local hold = a.ready_hold;
+    if (pt.settings.abilityview.style ~= 'bars' and a.flash and hold < 3) then
+        hold = 3;
+    end
+    local fired = core.update_timers(pt.state, now, hold, a.keep_ready);
     if (fired ~= nil) then
         for _, t in ipairs(fired) do
             local info = core.ability_info(pt.settings, t.of or t.key);
@@ -1717,6 +1947,10 @@ function pt.actions.profile_load(name)
     if (key == nil) then
         return false, ('There is no profile "%s".'):format(tostring(name));
     end
+    -- (profiles carry no version: a profile saved by 1.1 still has the old Mana Converter and Economizer colours)
+    if (type(t.list[key]) == 'table') then
+        fix_old_ability_colors(rawget(t.list[key], 'abilities'));
+    end
     profiles.apply(pt.settings, t.list[key]);
     pt.settings.profiles.last = key;
     settings_replaced();
@@ -1819,6 +2053,14 @@ local function print_status()
     msg(('Automaton: %s %s, %s'):format(pt.effective_pet_name() ~= '' and pt.effective_pet_name() or '?', cfg.names.pet ~= '' and '(manual)' or '(auto)', g.pet_present and 'active' or 'not out'));
     msg(('Timer window: %s, %s.'):format(cfg.hud.visible and 'shown' or 'hidden (/pupt show)', cfg.hud.locked and 'locked' or 'unlocked (/pupt lock)'));
     msg(('Detection: packets %s, chat %s'):format(cfg.detect.packets and 'on' or 'off', cfg.detect.chat and 'on' or 'off'));
+    if (cfg.petbuffs.style == 'off') then
+        msg('Automaton buffs: not shown');
+    else
+        msg(('Automaton buffs: %s, %d tracked%s'):format(cfg.petbuffs.style, pt.petfx.n, cfg.detect.packets and '' or ' (not followed: the combat data is off)'));
+    end
+    if (cfg.automaton.show_target) then
+        msg(('Automaton target bar: %s%s'):format((g.pet_present and g.pet_target ~= nil) and g.pet_target.name or 'no target', cfg.detect.packets and '' or ' (not followed: the combat data is off)'));
+    end
     local n = 0;
     for _ in pairs(pt.state.timers) do n = n + 1; end
     msg(('Running ability timers: %d, active maneuvers: %d'):format(n, #pt.state.man.list));
@@ -1866,13 +2108,13 @@ end
 -- What each guarded part does, for the error line players see.
 local PART_NAMES = {
     actions = 'reading action data', status = 'reading buff timers', chat = 'reading chat lines',
-    setup = 'reading the automaton setup', stats = 'reading your stats',
+    setup = 'reading the automaton setup', stats = 'reading your stats', petfx = 'reading the automaton\'s buffs',
     poll = 'reading the game', timers = 'updating timers', render = 'drawing its windows',
     settings = 'checking settings', save = 'saving settings', frame = 'running',
     command = 'running a /pupt command',
 };
 -- Parts that are switched off after repeated errors: each has a backup (action data <-> chat).
-local STOPPABLE = { actions = true, chat = true };
+local STOPPABLE = { actions = true, chat = true, petfx = true };
 
 --[[
 * Runs fn. An error is reported in one plain line, then at most once a minute per part (every 10 s
@@ -2060,8 +2302,41 @@ local function on_status_packet(e)
     pt.buff_ends_at = (ends ~= nil) and now or nil;
 end
 
+-- The automaton's effects: what an action packet (0x028) did to it, and battle messages (0x029) about
+-- it. Only read while an automaton is out and the buff display is on; nothing is sent or changed.
+local function on_pet_effects(g, bytes, is_action)
+    if (g.pet_id == 0) then
+        return;
+    end
+    local ev = pt.petfx_ev;
+    if (is_action) then
+        ev = petfx.parse_action(bytes, g.pet_id, ev);
+    else
+        ev = petfx.parse_message(bytes, g.pet_id, ev);
+    end
+    if (ev ~= nil) then
+        petfx.apply(pt.petfx, ev, os.clock());
+    end
+end
+
+-- Whether the automaton's effects are being followed: shown, and the combat data not switched off.
+local function petfx_wanted()
+    return pt.settings.petbuffs.style ~= 'off' and pt.settings.detect.packets;
+end
+
+local function on_pet_action_packet(e)
+    local g = pt.game;
+    if (g.is_pup and g.pet_id ~= 0 and petfx_wanted()) then
+        local raw = e.data_modified or e.data;
+        if (type(raw) == 'string') then
+            on_pet_effects(g, raw, true);
+        end
+    end
+end
+
 -- Action packets (0x028). Every action of every player and monster nearby arrives here, so the
--- actor id (bytes 5-8) is checked first and only our own and our automaton's actions are parsed.
+-- actor id (bytes 5-8) is checked first and only our own and our automaton's actions are parsed
+-- for abilities. (Effects on the automaton can come from anyone's action: on_pet_action_packet.)
 local function on_action_packet(e)
     local g = pt.game;
     if (not g.is_pup or not pt.settings.detect.packets) then
@@ -2083,6 +2358,7 @@ local function on_action_packet(e)
     if (act ~= nil and actor == g.pet_id) then
         -- For the used-up notes: Flame Holder fires on weapon skills, Ice Maker on elemental nukes.
         local c, prm = act.category, act.param or 0;
+        note_pet_target(act.target1, os.clock());
         if (c == 11 and data.automaton_ws[prm] ~= nil) then
             pt.pet_ws_at = os.clock();
         elseif (c == 4 and prm >= data.NUKE_FIRST and prm <= data.NUKE_LAST) then
@@ -2159,10 +2435,25 @@ local function on_setup_packet(e)
     end
 end
 
+-- Battle messages (0x029): "<automaton> gains the effect of ..." / "... wears off".
+local function on_pet_message_packet(e)
+    local g = pt.game;
+    if (not g.is_pup or g.pet_id == 0 or not petfx_wanted()) then
+        return;
+    end
+    local raw = e.data_modified or e.data;
+    if (type(raw) == 'string') then
+        on_pet_effects(g, raw, false);
+    end
+end
+
 ashita.events.register('packet_in', 'puptimers_packet_in', function (e)
     local id = e.id;
     if (id == 0x0028) then
+        guarded('petfx', on_pet_action_packet, e);
         guarded('actions', on_action_packet, e);
+    elseif (id == 0x0029) then
+        guarded('petfx', on_pet_message_packet, e);
     elseif (id == 0x0063) then
         guarded('status', on_status_packet, e);
     elseif (id == 0x0044) then
