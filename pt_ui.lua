@@ -1742,7 +1742,7 @@ local function tab_automaton()
     checkbox('Show the automaton\'s HP', ac, 'show_hp');
     checkbox('Show the automaton\'s MP', ac, 'show_mp');
     checkbox('Show the automaton\'s TP', ac, 'show_tp', 'Its TP from 0 to 3000. A line marks 1000, where its weapon skills become possible.');
-    checkbox('Show what the automaton is fighting', ac, 'show_target', 'A bar with the monster\'s name and HP %, from the automaton\'s own actions (needs "Read the game\'s combat data" on the General tab). It appears once the automaton has attacked or used something on the monster, and goes when the monster dies, or the automaton has done nothing for 30 seconds.');
+    checkbox('Show what the automaton is fighting', ac, 'show_target', 'A bar with the monster\'s name and HP % (needs "Read the game\'s combat data" on the General tab). It is set the moment you Deploy the automaton on a monster, and follows what the automaton attacks after that. It goes on Retrieve, when the monster dies, or when the automaton has done nothing for 30 seconds.');
     if (ac.show_target) then
         combo('Target bar position', ac, 'target_place', OPT_TARGET_PLACE, 260);
         combo('With no target', ac, 'target_empty', OPT_TARGET_EMPTY, 260);

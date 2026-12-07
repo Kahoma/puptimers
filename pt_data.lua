@@ -33,6 +33,8 @@ for i, e in ipairs(data.elements) do
 end
 
 data.MANEUVER_BUFF_FIRST = 300;   -- Fire Maneuver status id (Dark Maneuver = 307)
+data.DEPLOY_JA           = 138;   -- Deploy: sends the automaton at your target
+data.RETRIEVE_JA         = 140;   -- Retrieve: calls it back
 data.MANEUVER_JA_FIRST   = 141;   -- Fire Maneuver job ability id (Dark Maneuver = 148)
 data.OVERLOAD_BUFF       = 299;
 data.OVERDRIVE_BUFF      = 166;

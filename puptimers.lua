@@ -1178,9 +1178,94 @@ end
 * has not acted for TARGET_STALE seconds. g.pet_target is nil with no target.
 --]]
 local TARGET_VIEW = { name = '', hpp = 0, claim = nil };
+-- One monster's name, HP %, spawn flags, claim and server id, read through the entity manager. It
+-- reaches every index up to 0x8FF; the global GetEntity() returns nothing above 0x7FF, where monsters
+-- that appeared after the zone was entered live. nil when the slot is empty. (One shared table.)
+local TENT = { sid = 0, name = '', hpp = 0, flags = nil, claim = nil };
+local function entity_manager()
+    local ok, em = pcall(function () return AshitaCore:GetMemoryManager():GetEntity(); end);
+    return ok and em or nil;
+end
+local function read_entity(idx, em)
+    em = em or entity_manager();
+    if (em == nil) then
+        return nil;
+    end
+    local oks, sid = pcall(em.GetServerId, em, idx);
+    if (not oks) then
+        pt.target_err = tostring(sid);   -- (for /pupt status: the game refused the read)
+    end
+    sid = oks and tonumber(sid) or 0;
+    if (sid == 0) then
+        return nil;
+    end
+    local e = TENT;
+    local okn, name = pcall(em.GetName, em, idx);
+    local okh, hpp = pcall(em.GetHPPercent, em, idx);
+    local okf, flags = pcall(em.GetSpawnFlags, em, idx);
+    local okc, claim = pcall(em.GetClaimStatus, em, idx);
+    e.sid = sid;
+    e.name = okn and name or '';
+    e.hpp = okh and tonumber(hpp) or nil;
+    e.flags = okf and tonumber(flags) or nil;
+    e.claim = okc and tonumber(claim) or nil;
+    return e;
+end
+
+-- Where the entity with this server id is in the entity list (nil: not there). Looked for at the index
+-- its id ends in first, then everywhere (as XIUI does); the answer is remembered for a few seconds.
+local IDX_CACHE = {};
+local function find_index(id, now)
+    local c = IDX_CACHE[id];
+    if (c ~= nil and (now - c.at) < (c.idx and 30 or 2)) then
+        return c.idx;
+    end
+    local found = nil;
+    local guess = id % 4096;
+    if (guess < 0x900) then
+        local e = read_entity(guess);
+        if (e ~= nil and e.sid == id) then
+            found = guess;
+        end
+    end
+    if (found == nil) then
+        local em = entity_manager();
+        for i = 0, 0x8FF do
+            local e = read_entity(i, em);
+            if (e ~= nil and e.sid == id) then
+                found = i;
+                break;
+            end
+        end
+    end
+    local n = 0;
+    for _ in pairs(IDX_CACHE) do n = n + 1; end
+    if (n > 64) then
+        IDX_CACHE = {};
+    end
+    IDX_CACHE[id] = { idx = found, at = now };
+    return found;
+end
+
+-- What the game answers for an index, as text (for /pupt status when a target was not found).
+local function probe_text(idx)
+    local out = {};
+    local okm, em = pcall(function () return AshitaCore:GetMemoryManager():GetEntity(); end);
+    if (okm and em ~= nil) then
+        local oks, sid = pcall(em.GetServerId, em, idx);
+        local okn, name = pcall(em.GetName, em, idx);
+        out[#out + 1] = ('manager id %s, name %s'):format(oks and (('0x%X'):format(tonumber(sid) or 0)) or ('error ' .. tostring(sid)), okn and (tostring(name) ~= '' and tostring(name) or '-') or ('error ' .. tostring(name)));
+    else
+        out[#out + 1] = 'no entity manager';
+    end
+    local okg, ge = pcall(GetEntity, idx);
+    out[#out + 1] = ('GetEntity %s'):format(okg and (ge ~= nil and 'ok' or 'nil') or 'error');
+    return table.concat(out, ', ');
+end
+
 -- Who has claimed a monster: 'free', 'mine' (you or your party / alliance) or 'other'; nil when unreadable.
 local function read_claim(ent)
-    local cid = tonumber(ent.ClaimStatus);
+    local cid = ent.claim;
     if (cid == nil) then
         return nil;
     end
@@ -1211,13 +1296,17 @@ local function poll_pet_target(now, g)
         return;
     end
     if ((now - t.at) > TARGET_STALE) then
+        debug(('Automaton target 0x%08X dropped: no action of its own for %d seconds.'):format(t.id, TARGET_STALE));
         t.id = 0;
         return;
     end
-    local ent = GetEntity(t.id % 4096);   -- a monster's server id ends in its entity index
-    local name = ent ~= nil and ent.Name or nil;
-    local hpp = ent ~= nil and tonumber(ent.HPPercent) or nil;
-    if (ent == nil or ent.ServerId ~= t.id or type(name) ~= 'string' or name == '' or hpp == nil or hpp <= 0) then
+    local ent = read_entity(t.idx or (t.id % 4096));
+    local name = ent ~= nil and ent.name or nil;
+    local hpp = ent ~= nil and ent.hpp or nil;
+    if (ent == nil or ent.sid ~= t.id or type(name) ~= 'string' or name == '' or hpp == nil or hpp <= 0) then
+        debug(('Automaton target 0x%08X dropped: %s.'):format(t.id,
+            (ent == nil) and ('no entity at index ' .. (t.idx or (t.id % 4096))) or (ent.sid ~= t.id) and 'another entity in that slot'
+            or (hpp == nil or hpp > 0) and 'no name or HP' or 'dead'));
         t.id = 0;   -- gone, replaced by another monster, or dead
         return;
     end
@@ -1234,15 +1323,58 @@ local function poll_pet_target(now, g)
     g.pet_target = TARGET_VIEW;
 end
 
--- The automaton acted on `id`: that is what it is fighting if it is a monster (their ids are
--- 0x01zzziii, iii being the entity index; players' ids are smaller).
-local function note_pet_target(id, now)
-    if (id == nil or not pt.settings.automaton.show_target) then
+-- The monster entity with this server id, or nil and why not. Monster ids are 0x01zzziii, iii being
+-- the entity index (up to 0x8FF: monsters that appear later in a zone get indexes above 0x700). The
+-- entity must be there with that id and a name, not a player (spawn flag 1) and not the automaton.
+local function monster_entity(id, now)
+    if (id < 0x01000000 or id >= 0x02000000) then
+        return nil, 'not a monster id';
+    elseif (id == pt.game.pet_id) then
+        return nil, 'the automaton itself';
+    end
+    local idx = find_index(id, now);
+    if (idx == nil) then
+        return nil, ('not in the entity list (%s)'):format(probe_text(id % 4096));
+    end
+    local ent = read_entity(idx);
+    if (ent == nil or ent.sid ~= id) then
+        return nil, 'gone again';
+    elseif (type(ent.name) ~= 'string' or ent.name == '') then
+        return nil, 'the entity has no name';
+    elseif (ent.flags ~= nil and ent.flags % 2 == 1) then
+        return nil, ('a player (spawn flags 0x%X)'):format(ent.flags);
+    end
+    return ent, idx;
+end
+
+-- The automaton acted on `id`: that is what it is fighting if it is a monster. An action on anything
+-- else (Cure on a player, ...) leaves the target as it was.
+local function note_pet_target(id, now, how)
+    if (not pt.settings.automaton.show_target) then
         return;
     end
-    if (id >= 0x01000000 and id < 0x02000000 and (id % 4096) < 0x400) then
+    if (how == 'Deploy') then
+        pt.deploys = (pt.deploys or 0) + 1;
+    else
+        pt.pet_actions = (pt.pet_actions or 0) + 1;
+    end
+    if (id == nil) then
+        pt.target_nil = (pt.target_nil or 0) + 1;   -- (an action packet with no readable target)
+        return;
+    end
+    local mon, why = monster_entity(id, now);
+    if (mon ~= nil) then
         local t = pt.pet_target;
-        t.id, t.at, t.pet = id, now, pt.game.pet_id;
+        pt.target_seen = (pt.target_seen or 0) + 1;
+        if (t.id ~= id) then
+            debug(('%s on 0x%08X (entity %d): its target now.'):format(how or 'Automaton acted', id, why));
+        end
+        t.id, t.at, t.pet, t.idx = id, now, pt.game.pet_id, why;
+    else
+        pt.target_skipped = (pt.target_skipped or 0) + 1;
+        pt.target_other = id;   -- (for /pupt status)
+        pt.target_why = why;
+        debug(('%s on 0x%08X: not taken as a target: %s.'):format(how or 'Automaton acted', id, pt.target_why));
     end
 end
 
@@ -2060,6 +2192,14 @@ local function print_status()
     end
     if (cfg.automaton.show_target) then
         msg(('Automaton target bar: %s%s'):format((g.pet_present and g.pet_target ~= nil) and g.pet_target.name or 'no target', cfg.detect.packets and '' or ' (not followed: the combat data is off)'));
+        local t = pt.pet_target;
+        msg(('  last monster it acted on: %s. Deploys seen: %d. Its actions seen: %d (on monsters %d, on others %d, no target in the packet %d)'):format(
+            (t.id ~= 0) and ('0x%08X, %ds ago'):format(t.id, os.clock() - t.at) or 'none yet',
+            pt.deploys or 0, pt.pet_actions or 0, pt.target_seen or 0, pt.target_skipped or 0, pt.target_nil or 0));
+        if (pt.target_other ~= nil) then
+            msg(('  last action not taken as a target: id 0x%08X: %s%s'):format(pt.target_other, pt.target_why or '?',
+                pt.target_err and (' [game read error: ' .. pt.target_err .. ']') or ''));
+        end
     end
     local n = 0;
     for _ in pairs(pt.state.timers) do n = n + 1; end
@@ -2355,6 +2495,14 @@ local function on_action_packet(e)
         return;
     end
     local act = core.parse_action(bytes);
+    if (act ~= nil and actor == g.player_id and act.category == core.CATEGORY_JOB_ABILITY) then
+        -- Deploy sets the automaton's target at once (before its first attack); Retrieve lets it go.
+        if (act.param == data.DEPLOY_JA) then
+            note_pet_target(act.target1, os.clock(), 'Deploy');
+        elseif (act.param == data.RETRIEVE_JA) then
+            pt.pet_target.id = 0;
+        end
+    end
     if (act ~= nil and actor == g.pet_id) then
         -- For the used-up notes: Flame Holder fires on weapon skills, Ice Maker on elemental nukes.
         local c, prm = act.category, act.param or 0;

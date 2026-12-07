@@ -276,9 +276,9 @@ fires (50%, or 75% with Damage Gauge). If you use them, you can turn off the aut
 another addon's pet bar.
 
 - **Target bar** (off by default): a bar with the name and HP % of the monster your automaton is
-  fighting. It is taken from the automaton's own actions, so it appears once the automaton has
-  attacked or used something on a monster (it needs "Read the game's combat data"), and goes when
-  the monster dies or the automaton has done nothing for 30 seconds. Options: above or below the
+  fighting. It is set the moment you use **Deploy** on a monster, and follows what the automaton
+  attacks or uses things on after that (it needs "Read the game's combat data"). It goes when you
+  use Retrieve, when the monster dies, or when the automaton has done nothing for 30 seconds. Options: above or below the
   HP/MP/TP bars, hidden or dim ("Target: none") when there is no target, and orange (instead of
   red) when a player outside your party and alliance has claimed the monster. It does not show the
   monster's level or who it is targeting: the game client does not give those to addons reliably.

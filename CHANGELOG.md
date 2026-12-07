@@ -29,9 +29,10 @@
   like the HP and MP bars, and only while the option is on.
 - **Automaton target bar** (Automaton tab, off by default): the name and HP % of the monster your
   automaton is fighting, above or below its HP/MP/TP bars, hidden or dim when it has no target, and
-  orange when a player outside your party has claimed the monster. It uses the target of the
-  automaton's own action packets, which PupTimers already read for ability detection, and the
-  monster's name, HP % and claim from the game client's entity list: no new packet reads.
+  orange when a player outside your party has claimed the monster. It is set when you use Deploy on
+  a monster and follows the target of the automaton's own actions; Retrieve clears it. Both are
+  action packets PupTimers already read for ability detection. The monster's name, HP % and claim
+  come from the game client's entity list: no new packet reads.
 - **Text size** (Appearance tab, 0.6x to 2.5x) makes the text on the bars larger or smaller
   without changing the overall size. Bars grow to fit larger text.
 - **Text padding** (Appearance tab, 0 to 16) sets the gap between a bar's edge and its text.
