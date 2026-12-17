@@ -271,6 +271,17 @@ function data.default_settings()
             target_empty = 'hide',  -- with no target: 'hide' the row or show it 'dim' ("Target: none")
             target_claim = true,    -- colour the bar orange when someone outside your party has claimed the target
             low_mp = 0,         -- warn (chat/sound) when the automaton's MP falls to this % (0 = off)
+            low_hp = 0,         -- warn (chat/sound) when the automaton's HP falls to this % (0 = off)
+            hp_rearm = 10,      -- the HP warning comes again once the HP has been this many points above its level
+            mp_rearm = 10,      -- the same for the MP warning
+            hp_chat = true,     -- the HP warning prints a chat line / plays the sound / flashes the bar (each on its own;
+            hp_sound = true,    --   the chat and sound switches on the Warnings tab stay the master switches)
+            hp_flash = true,
+            mp_chat = true,     -- the same for the MP warning
+            mp_sound = true,
+            mp_flash = true,
+            oil_show = 'off',   -- the Automaton Oil count at all times: 'off', 'hp' (on the HP bar) or 'line' (a line of its own)
+            oil_low = 5,        -- the oil count turns orange at or below this many (0 = never)
             repair_at = 0,      -- remind to Repair when the automaton's HP falls to this % and Repair is ready (0 = off)
             deactivate_hint = true, -- while Activate cools down: say when Deactivate would reset it (automaton at full HP)
             oil       = true,   -- show the Automaton Oil in the ammo slot on the Repair bar, warn when there is none

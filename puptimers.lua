@@ -13,7 +13,7 @@
 
 addon.name    = 'puptimers';
 addon.author  = 'Kahoma';
-addon.version = '1.2.0';
+addon.version = '1.3.0';
 addon.desc    = 'Puppetmaster helper: automaton ability cooldowns, maneuvers and PUP recasts.';
 addon.link    = 'https://github.com/Kahoma/puptimers';
 
@@ -136,6 +136,22 @@ local function sanitize(cfg)
     if (ac.target_empty ~= 'hide' and ac.target_empty ~= 'dim') then
         ac.target_empty = d.automaton.target_empty;
     end
+    if (ac.oil_show ~= 'off' and ac.oil_show ~= 'hp' and ac.oil_show ~= 'line') then
+        ac.oil_show = d.automaton.oil_show;
+    end
+    -- Levels and gaps are whole numbers in range (a hand edit or an old file may hold anything).
+    local function clampn(key, lo, hi)
+        local v = tonumber(ac[key]);
+        if (v == nil or v ~= v) then
+            v = d.automaton[key];
+        end
+        ac[key] = math.max(lo, math.min(hi, math.floor(v + 0.5)));
+    end
+    clampn('low_hp', 0, 90);
+    clampn('low_mp', 0, 90);
+    clampn('hp_rearm', 1, 50);
+    clampn('mp_rearm', 1, 50);
+    clampn('oil_low', 0, 99);
     local pbs = cfg.petbuffs.style;
     if (pbs ~= 'off' and pbs ~= 'inline' and pbs ~= 'strip' and pbs ~= 'chips' and pbs ~= 'column') then
         cfg.petbuffs.style = d.petbuffs.style;
@@ -362,9 +378,9 @@ function pt.list_sounds()
     return list;
 end
 
-local function alert(text, play_sound)
+local function alert(text, play_sound, say)
     local a = pt.settings.alerts;
-    if (a.chat) then
+    if (a.chat and say ~= false) then
         print(chat.header('PupTimers'):append(chat.success(text)));
     end
     if (play_sound and a.sound) then
@@ -1022,6 +1038,7 @@ local OIL = { id = nil, count = 0, more = 0, counter = false, ec = nil, es = nil
 -- Forgets the oil seen (another character, or PUP left): nothing to compare the next reading with.
 local function reset_oil()
     OIL.id, OIL.count, OIL.more, OIL.counter, OIL.label, OIL.short, OIL.ec, OIL.es = nil, 0, 0, false, nil, nil, nil, nil;
+    pt.game.oil_name, pt.game.oil_count, pt.game.oil_more = nil, nil, nil;
 end
 
 -- Forgets what was tracked about the automaton, its maneuvers and its burden (Puppetmaster left,
@@ -1092,6 +1109,9 @@ local function read_oil()
     pt.game.repair_label = pt.settings.automaton.oil and OIL.label or nil;
     pt.game.repair_short = pt.settings.automaton.oil and OIL.short or nil;
     pt.game.oil_ready = (id ~= nil);
+    -- The count itself, for the "show my oil at all times" line (the view colours it by the level).
+    pt.game.oil_name = (id ~= nil) and data.oils[id] or nil;
+    pt.game.oil_count, pt.game.oil_more = count, OIL.more;
 end
 
 -- The automaton: whether it is out, its HP / MP, and new automatons (activation, zoning).
@@ -1510,6 +1530,25 @@ local function poll_job_abilities(now, g, recasts)
 end
 
 -- HP / MP marks, the Deactivate hint and the Repair reminder.
+-- One low-value warning (HP or MP): true once each time `value` falls to `level`. It only arms after the
+-- value has been seen above the level, and again once it has been `gap` points above it (at most 100:
+-- a gap that would need more than full health re-arms at full health).
+local function low_watch(g, field, value, level, gap)
+    if (level > 0 and g.pet_present and value ~= nil) then
+        if (value > level) then
+            if (value >= math.min(level + gap, 100) or pt[field] == nil) then
+                pt[field] = false;   -- armed
+            end
+        elseif (pt[field] == false) then
+            pt[field] = true;
+            return true;
+        end
+    else
+        pt[field] = nil;   -- off, or no automaton out: armed again from the next reading
+    end
+    return false;
+end
+
 local function update_marks_and_hints(g, counts)
     -- Puppetmaster marks on the HP / MP bars, rebuilt only when what they depend on changes:
     -- where Economizer and Mana Converter fire for the Dark Maneuvers up, where Replicator fires.
@@ -1544,31 +1583,21 @@ local function update_marks_and_hints(g, counts)
     g.deactivate_hint = (pt.settings.automaton.deactivate_hint and kit.known and g.pet_present and
         act ~= nil and act.active and st.max_hp > 0 and st.hp >= st.max_hp and (g.pet_hpp or 0) > 0) or nil;
 
-    -- Low MP warning: once each time the automaton's MP falls to the set %. It only fires after the MP
-    -- has been seen above that level (so a 0 read while the automaton is still being created is no
-    -- alarm), and again after the MP has been 10 points above it.
-    local lm = tonumber(pt.settings.automaton.low_mp) or 0;
-    if (lm > 0 and g.pet_present and g.pet_mpp ~= nil) then
-        if (g.pet_mpp > lm) then
-            if (g.pet_mpp >= lm + 10 or pt.mp_nudged == nil) then
-                pt.mp_nudged = false;   -- armed
-            end
-        elseif (pt.mp_nudged == false) then
-            pt.mp_nudged = true;
-            alert(('Automaton MP %d%%: running low.'):format(g.pet_mpp), true);
-        end
-    else
-        pt.mp_nudged = nil;   -- off, or no automaton out: armed again from the next reading
-    end
+    -- Low HP / low MP warnings: once each time the automaton's HP (MP) falls to the set %. A warning
+    -- only fires after the value has been seen above that level (so a 0 read while the automaton is
+    -- still being created is no alarm), and again once it has been `gap` points above it.
+    local ac = pt.settings.automaton;
 
     -- Repair reminder: once each time the automaton's HP falls to the set % while Repair is ready.
-    local ra = tonumber(pt.settings.automaton.repair_at) or 0;
+    local repair_said = false;
+    local ra = tonumber(ac.repair_at) or 0;
     if (ra > 0 and g.pet_present and g.pet_hpp ~= nil and g.pet_hpp > 0) then
         if (g.pet_hpp <= ra) then
             local rep = pt.state.ja.repair;
             if ((rep == nil or not rep.active) and not pt.repair_nudged) then
                 pt.repair_nudged = true;
-                if (pt.settings.automaton.oil and not g.oil_ready) then
+                repair_said = true;
+                if (ac.oil and not g.oil_ready) then
                     alert(('Automaton HP %d%%: Repair is ready, but there is no Automaton Oil in your ammo slot.'):format(g.pet_hpp), true);
                 else
                     alert(('Automaton HP %d%%: Repair is ready.'):format(g.pet_hpp), true);
@@ -1577,6 +1606,15 @@ local function update_marks_and_hints(g, counts)
         elseif (g.pet_hpp >= ra + 10) then
             pt.repair_nudged = nil;
         end
+    end
+
+    -- A 0 HP read is an automaton that is gone or still being made: no "running low" for that.
+    local hp_now = (g.pet_hpp ~= nil and g.pet_hpp > 0) and g.pet_hpp or nil;
+    if (low_watch(g, 'hp_nudged', hp_now, tonumber(ac.low_hp) or 0, tonumber(ac.hp_rearm) or 10) and not repair_said) then
+        alert(('Automaton HP %d%%: running low.'):format(g.pet_hpp), ac.hp_sound ~= false, ac.hp_chat ~= false);
+    end
+    if (low_watch(g, 'mp_nudged', g.pet_mpp, tonumber(ac.low_mp) or 0, tonumber(ac.mp_rearm) or 10)) then
+        alert(('Automaton MP %d%%: running low.'):format(g.pet_mpp), ac.mp_sound ~= false, ac.mp_chat ~= false);
     end
 end
 
@@ -2354,9 +2392,9 @@ local function run_command(sub, rest)
         if (rest == '') then
             msg('Usage: /pupt start <ability>, for example /pupt start economizer');
         elseif (info == nil) then
-            msg(('Unknown ability: %s. The names are on the Automaton tab (/pupt).'):format(rest));
+            msg(('Unknown ability: %s. The names are on the Automaton tab, under Abilities (/pupt).'):format(rest));
         elseif (info.enabled == false) then
-            msg(('%s is turned off on the Automaton tab (/pupt).'):format(info.name));
+            msg(('%s is turned off on the Automaton tab, under Abilities (/pupt).'):format(info.name));
         else
             pt.state.timers[info.key] = nil;
             start_ability(info.key, 'manual', os.clock());

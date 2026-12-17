@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.0
+
+### New
+
+- **Low HP warning** (Warnings tab, off by default), like the low MP one: a chat/sound warning when
+  your automaton's HP falls to the % you set, once per drop, with the HP bar flashing while it is
+  low and a white line marking the level. Adjustable: the level, how far the HP must recover
+  before it warns again, and its own chat message, sound and flash switches. The MP warning got
+  the same adjustable gap and switches, plus the white level line on the MP bar. If the Repair
+  reminder fires at the same moment, only that line is said.
+- **Automaton Oil count at all times** (Automaton tab → Show my Automaton Oil, off by default): the
+  count ("Oil+1 x5 (+12 more)") on the HP bar or on a line of its own, whether or not Repair is
+  cooling down. Orange at or below a level you set (5 by default), red when no oil is equipped.
+- **A tidier settings window.** Seven tabs (General, Automaton, Maneuvers, Warnings, Look, Profiles,
+  Help) with collapsible sections instead of nine tabs and one very long Automaton tab. All warnings
+  and how you are told about them are now on one **Warnings** tab. Alerts, Appearance, Recasts and
+  Overload moved: Alerts to Warnings, Appearance to Look, Recasts and Overload into Maneuvers.
+  Every setting is still there and no setting changed its meaning or default.
+
 ## 1.2.0
 
 ### New

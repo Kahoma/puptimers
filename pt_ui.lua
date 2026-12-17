@@ -399,6 +399,32 @@ local function draw_row(dl, x, y, w, h, row, now, cfg, text_h, shadow_u32)
             room = w - pad * 2;
         end
     end
+    -- A second, coloured text left of the right one (the oil count on the HP bar). It is kept when it can
+    -- be: the long label and long text if they fit together, else the short label, else the short text,
+    -- else the short ones together, else the short text with the label cut to fit; with no room at all,
+    -- the label alone.
+    local extra, ew = row.extra, 0;
+    if (extra ~= nil and extra ~= '') then
+        local lab_long, lab_short = label, row.short_label or label;
+        local ex_long, ex_short = extra, row.extra_short or extra;
+        local wl, ws = text_w(lab_long), text_w(lab_short);
+        local wel, wes = text_w(ex_long) + pad, text_w(ex_short) + pad;
+        extra = nil;
+        if (wl <= room - wel) then
+            extra, ew = ex_long, wel;
+        elseif (ws <= room - wel) then
+            label, extra, ew = lab_short, ex_long, wel;
+        elseif (wl <= room - wes) then
+            extra, ew = ex_short, wes;
+        elseif (ws <= room - wes) then
+            label, extra, ew = lab_short, ex_short, wes;
+        elseif (room - wes > 0) then
+            label, extra, ew = lab_short, ex_short, wes;   -- last resort: the count wins, the label is cut to what is left
+        end
+    else
+        extra = nil;
+    end
+    room = room - ew;
     if (row.buffs ~= nil and row.short_label ~= nil and label ~= row.short_label and (room - text_w(label)) < text_h * 3.5) then
         label = row.short_label;   -- the buff icons need the room more than the long name does
     end
@@ -406,15 +432,18 @@ local function draw_row(dl, x, y, w, h, row, now, cfg, text_h, shadow_u32)
     local ty = y + math.floor((h - text_h) * 0.5);
     local text_alpha = row.dim and 0.75 or 1.0;
     if (label ~= '') then
-        draw_text(dl, x + pad, ty, label, u32(colors.text, text_alpha), shadow_u32);
+        draw_text(dl, x + pad, ty, label, u32(row.text_color or colors.text, text_alpha), shadow_u32);
     end
     if (right ~= '') then
         draw_text(dl, math.max(x + pad, x + w - pad - rw), ty, right, u32(row.warn and colors.warn or colors.text, text_alpha), shadow_u32);
     end
+    if (extra ~= nil) then
+        draw_text(dl, math.max(x + pad, x + w - pad - rw - ew), ty, extra, u32(row.extra_color or colors.text, text_alpha), shadow_u32);
+    end
     local buffs = row.buffs;
     if (buffs ~= nil) then
         ui.draw_inline_buffs(dl, x + pad + ((label ~= '') and text_w(label) or 0),
-            (right ~= '') and math.max(x + pad, x + w - pad - rw) or (x + w - pad), y, h, buffs, cfg);
+            math.max(x + pad, x + w - pad - rw - ew), y, h, buffs, cfg);
     end
 end
 
@@ -982,6 +1011,9 @@ local function build_view(now, cfg, unlocked, testing)
     ENV.pet_tp             = pt.game.pet_tp;
     ENV.pet_mp_marks       = pt.game.pet_mp_marks;
     ENV.pet_hp_marks       = pt.game.pet_hp_marks;
+    ENV.oil_name           = pt.game.oil_name;
+    ENV.oil_count          = pt.game.oil_count;
+    ENV.oil_more           = pt.game.oil_more;
     ENV.deactivate_hint    = pt.game.deactivate_hint;
     ENV.repair_label       = pt.game.repair_label;
     ENV.repair_short       = pt.game.repair_short;
@@ -1260,10 +1292,14 @@ local function checkbox(label, tbl, key, tip)
     return c;
 end
 
+local SLIDER_W = 180;   -- a slider's width: its label is drawn to the right, and needs room in a 600 px window
+
 local function slider_float(label, tbl, key, lo, hi, fmt, tip)
     local v = W_NUM;
     v[1] = clamp(tbl[key], lo, hi);
+    push_width(SLIDER_W);
     local c = imgui.SliderFloat(label, v, lo, hi, fmt or '%.2f');
+    pop_width();
     if (c) then
         tbl[key] = clamp(v[1], lo, hi);
         changed();
@@ -1277,7 +1313,9 @@ end
 local function slider_int(label, tbl, key, lo, hi, fmt, tip)
     local v = W_INT;
     v[1] = math.floor(clamp(tbl[key], lo, hi));
+    push_width(SLIDER_W);
     local c = imgui.SliderInt(label, v, lo, hi, fmt or '%d');
+    pop_width();
     if (c) then
         tbl[key] = math.floor(clamp(v[1], lo, hi));
         changed();
@@ -1409,6 +1447,17 @@ local function heading(text)
     imgui.Separator();
 end
 
+-- A collapsible section of a tab. Returns true while it is open; the title is its id, so each is
+-- unique in the window. Nothing is pushed, so there is nothing to pop.
+local function section(title, open)
+    return imgui.CollapsingHeader(title, open and ImGuiTreeNodeFlags_DefaultOpen or 0);
+end
+
+-- A line of explanation under a setting, in the normal text colour so it stays easy to read.
+local function note(text)
+    TextWrapped(text);
+end
+
 function ui.sync_buffers()
     local cfg = pt.settings;
     ui.buf.player = { cfg.names.player or '' };
@@ -1430,6 +1479,7 @@ local OPT_AB_STYLE = {
     { 'bars',  'Bars while cooling down (no icons)' },
 };
 local OPT_AB_TIME = { { 'below', 'Under the name' }, { 'replace', 'Instead of the name' } };
+local OPT_OIL_SHOW = { { 'off', 'Off' }, { 'hp', 'On the HP bar' }, { 'line', 'On a line of its own' } };
 local OPT_TARGET_PLACE = {
     { 'top', 'Above the HP / MP / TP bars' },
     { 'bottom', 'Below the HP / MP / TP bars' },
@@ -1550,7 +1600,7 @@ local function tab_general()
     if (checkbox('Lock position and size (clicks pass through)', cfg.hud, 'locked', cfg.hud.hide_when_empty and LOCK_TIP_HIDES or LOCK_TIP)) then
         ui.force_pos = true;
     end
-    checkbox('Hide when nothing is running', cfg.hud, 'hide_when_empty', 'With the ability icons (Automaton tab) the window stays up while your automaton is out, because its ready abilities are shown. Use the bar style to hide it while nothing is cooling down.');
+    checkbox('Hide when nothing is running', cfg.hud, 'hide_when_empty', 'With the ability icons (Automaton tab, Abilities) the window stays up while your automaton is out, because its ready abilities are shown. Use the bar style to hide it while nothing is cooling down.');
     checkbox('Only show while Puppetmaster is my main or support job', cfg.hud, 'only_on_pup', 'PupTimers tracks nothing on other jobs. Turned off, the window can still be shown there while unlocked (with sample bars), to place it.');
     checkbox('Show preview bars while unlocked', cfg.hud, 'preview_unlocked', 'While this settings window is open and the timer window is unlocked and idle, it shows sample bars so you can place and size it. With the settings window closed it shows nothing but a small "PupTimers" label (or nothing when locked).');
 
@@ -1558,7 +1608,7 @@ local function tab_general()
     TextWrapped('Works the same with one chat window or a split two-window log: PupTimers reads the game data behind the log, not the windows on screen.');
     checkbox('Read the game\'s combat data (recommended)', cfg.detect, 'packets', 'Sees your automaton\'s abilities and your maneuvers directly from the game\'s combat data. Works even if your chat filters hide those messages.');
     checkbox('Read the chat log', cfg.detect, 'chat', 'Watches for "<Automaton> uses <Ability>" lines, whichever log window shows them. Needed for abilities you add yourself, and a backup for the others until the packets report them.');
-    checkbox('Clear automaton timers when it leaves or a new one is called', cfg.behavior, 'reset_on_despawn', 'The server builds a new automaton each time you use Activate or Deus Ex Automata and when it follows you into a new zone. (Newer server code puts its abilities on cooldown then: tick "On act." for them on the Automaton tab.)');
+    checkbox('Clear automaton timers when it leaves or a new one is called', cfg.behavior, 'reset_on_despawn', 'The server builds a new automaton each time you use Activate or Deus Ex Automata and when it follows you into a new zone. (Newer server code puts its abilities on cooldown then: tick "On act." for them on the Automaton tab, under Abilities.)');
     checkbox('Debug messages in chat', cfg.behavior, 'debug', 'Prints what PupTimers detects. Useful for checking that names are detected correctly.');
 
     heading('Tools');
@@ -1622,7 +1672,7 @@ local function ability_row(key, name, source, store, custom)
     pop_id();
 end
 
-local function tab_automaton()
+local function auto_abilities()
     local cfg = pt.settings;
 
     TextWrapped('Each ability is timed from the moment your automaton uses it until it can use it again. Default cooldowns come from the server scripts; change them if your server differs.');
@@ -1633,7 +1683,7 @@ local function tab_automaton()
         SetTooltip('Icons are for the abilities your automaton\'s setup gives it (read when you zone and with each maneuver). Each wears the icon and colour of the maneuver that powers it: a dim icon with an orange dot is ready but has no maneuver. Anything else stays a bar.');
     end
     if (av.style ~= 'bars') then
-        slider_int('Icon size', av, 'icon_size', 16, 48);
+        slider_int('Icon size##ab_icon', av, 'icon_size', 16, 48);
         checkbox('Show the ability\'s name under its icon', av, 'names');
         if (av.style == 'icons') then
             combo('Time left', av, 'time', OPT_AB_TIME, 220);
@@ -1735,26 +1785,42 @@ local function tab_automaton()
         pt.actions.restore_ability_defaults();
         set_status('Default cooldowns and colours restored.');
     end
+end
 
-    heading('Automaton HP, MP and TP');
+local function auto_bars()
+    local cfg = pt.settings;
     local ac = cfg.automaton;
     TextWrapped('Thin HP, MP and TP bars for your automaton, with Puppetmaster marks. If you use them, you can turn off the automaton part of another addon\'s pet bar.');
     checkbox('Show the automaton\'s HP', ac, 'show_hp');
     checkbox('Show the automaton\'s MP', ac, 'show_mp');
     checkbox('Show the automaton\'s TP', ac, 'show_tp', 'Its TP from 0 to 3000. A line marks 1000, where its weapon skills become possible.');
+    TextDisabled('A white line on the HP and MP bars marks the warning level you set on the Warnings tab.');
+
+    imgui.Spacing();
     checkbox('Show what the automaton is fighting', ac, 'show_target', 'A bar with the monster\'s name and HP % (needs "Read the game\'s combat data" on the General tab). It is set the moment you Deploy the automaton on a monster, and follows what the automaton attacks after that. It goes on Retrieve, when the monster dies, or when the automaton has done nothing for 30 seconds.');
     if (ac.show_target) then
         combo('Target bar position', ac, 'target_place', OPT_TARGET_PLACE, 260);
         combo('With no target', ac, 'target_empty', OPT_TARGET_EMPTY, 260);
-        checkbox('Orange when someone else has claimed it', ac, 'target_claim', 'The bar turns orange when the monster is claimed by a player outside your party and alliance. The colours are on the Colours tab.');
+        checkbox('Orange when someone else has claimed it', ac, 'target_claim', 'The bar turns orange when the monster is claimed by a player outside your party and alliance. The colours are on the Look tab.');
     end
-    slider_int('Warn me when MP is low, at MP % (0 = off)', ac, 'low_mp', 0, 90, '%d', 'A chat/sound warning once each time your automaton\'s MP falls to this, and its MP bar flashes while it is at or below. It warns again after the MP has been 10 points above it. The chat/sound switches are on the Alerts tab.');
-    slider_int('Remind me to Repair at HP % (0 = off)', ac, 'repair_at', 0, 90, '%d', 'A chat/sound reminder when your automaton\'s HP falls to this and Repair is ready. A white line marks it on the HP bar.');
+
+    imgui.Spacing();
+    combo('Show my Automaton Oil', ac, 'oil_show', OPT_OIL_SHOW, 260);
+    if (ac.oil_show == 'off') then
+        note('Off: the oil count only shows on the Repair bar (below).');
+    else
+        note('For example "Oil+1 x5 (+12 more)": the stack in your ammo slot and how many more you carry in your inventory. It turns orange when you are low and red when no oil is equipped. The low level is on the Warnings tab.');
+        if (ac.oil_show == 'hp' and not ac.show_hp) then
+            note('The HP bar is off, so the count shows on a line of its own.');
+        end
+    end
     checkbox('Show the Automaton Oil on the Repair bar', ac, 'oil', 'For example "Repair (Oil+1 x5, 12 more)". Repair uses one oil from your ammo slot; you are told when Repair is ready with no oil equipped, and when the equipped stack runs out.');
     checkbox('Say when Deactivate would reset Activate', ac, 'deactivate_hint', 'While Activate is cooling down, a line appears when your automaton is at exactly full HP: deactivating it then resets the Activate recast. PupTimers uses the exact HP the game sends, not the HP %.');
     TextDisabled('With the setup read from the game, the MP bar marks where Economizer and Mana Converter will fire for the Dark Maneuvers you have up, and the HP bar where Replicator fires.');
+end
 
-    heading('Automaton buffs');
+local function auto_buffs()
+    local cfg = pt.settings;
     local pb = cfg.petbuffs;
     TextWrapped('Protect, Shell, Haste and the like on your automaton, followed from the game\'s battle messages (the game has no list for a pet). Needs "Read the game\'s combat data" on the General tab.');
     combo('Show buffs', pb, 'style', OPT_PB_STYLE, 260);
@@ -1762,7 +1828,7 @@ local function tab_automaton()
         SetTooltip('The small-icon styles need the HP, MP or TP bar on; without one they show the icons under the bars instead. Common effects have a symbol, the rest a dot (or their initials on the larger icons); the named pills spell every name out. While this is Not shown, nothing is followed, so effects that land in the meantime are not known afterwards.');
     end
     if (pb.style == 'strip' or pb.style == 'column') then
-        slider_int('Icon size', pb, 'icon_size', 16, 40, '%d', 'The icons under the bars; the small ones on and beside the bars are about half this size.');
+        slider_int('Icon size##pb_icon', pb, 'icon_size', 16, 40, '%d', 'The icons under the bars; the small ones on and beside the bars are about half this size.');
     end
     if (pb.style ~= 'off') then
         checkbox('Show debuffs too (red frame)', pb, 'debuffs');
@@ -1773,16 +1839,27 @@ local function tab_automaton()
     end
 end
 
-local function tab_maneuvers()
+local function tab_automaton()
+    if (section('Bars and what they show', true)) then
+        auto_bars();
+    end
+    if (section('Abilities', false)) then
+        auto_abilities();
+    end
+    if (section('Buffs on the automaton', false)) then
+        auto_buffs();
+    end
+end
+
+local function man_main()
     local cfg = pt.settings;
     local m = cfg.maneuvers;
 
     TextWrapped('Maneuvers are read from your buff bar, so the list is always correct. Up to 3 can be active; using a 4th replaces the oldest one (shown first).');
-    heading('Maneuvers');
     checkbox('Show maneuvers', m, 'enabled');
     combo('Display', m, 'style', OPT_STYLE, 220);
     if (m.style ~= 'bars') then
-        slider_int('Icon size', m, 'icon_size', 16, 64);
+        slider_int('Icon size##man_icon', m, 'icon_size', 16, 64);
         checkbox('Element symbols on icons (off = letters)', m, 'icon_glyphs');
         combo('Icon alignment', m, 'icon_align', OPT_ALIGN, 220);
     end
@@ -1799,16 +1876,20 @@ local function tab_maneuvers()
     checkbox('Show empty slots while the automaton is out', m, 'show_empty');
     checkbox('Show the shared maneuver recast', m, 'show_recast');
     checkbox('Show an OVERLOADED warning', m, 'show_overload');
-    slider_int('Warn when a maneuver has less than (seconds, 0 = off)', m, 'warn_at', 0, 30, '%d', 'The time turns orange and the bar pulses when a maneuver is about to wear off.');
-    checkbox('Alert when a maneuver wears off', m, 'alert_wear', 'Uses the chat/sound options from the Alerts tab. Maneuvers replaced by a new maneuver are not announced.');
+    TextDisabled('Warnings for these (a maneuver about to wear off, an unpowered ability) are on the Warnings tab.');
+end
 
-    heading('Your automaton\'s attachments');
+local function man_attach()
+    local cfg = pt.settings;
+    local m = cfg.maneuvers;
     TextDisabled('These need the automaton\'s setup, which the game sends when you zone and with each maneuver.');
     checkbox('Show abilities left without their maneuver', m, 'show_unpowered', 'A dim line under the maneuvers, e.g. "Unpowered: Provoke (Fire)", while your automaton is out.');
-    checkbox('Alert when losing a maneuver leaves an ability unpowered', m, 'alert_unpowered', 'Uses the chat/sound options from the Alerts tab.');
     checkbox('Say in chat when an attachment uses up maneuvers', m, 'explain_used', 'The game shows nothing when, for example, Economizer uses up your Dark Maneuvers.');
+end
 
-    heading('Element colours');
+local function man_colors()
+    local cfg = pt.settings;
+    local m = cfg.maneuvers;
     for i, e in ipairs(data.elements) do
         push_id('mc_' .. e.key);
         color_edit(e.name, m.colors, e.key, false);
@@ -1819,7 +1900,7 @@ local function tab_maneuvers()
     end
 end
 
-local function tab_overload()
+local function man_overload()
     local cfg = pt.settings;
     local o = cfg.overload;
 
@@ -1837,7 +1918,7 @@ local function tab_overload()
     end
     combo('Bar colour', o, 'color_by', OPT_OV_COLOR, 240);
     checkbox('Thin bars', o, 'compact');
-    slider_int('Warn me at (% next-maneuver chance, 0 = off)', o, 'alert_risk', 0, 60, '%d', 'Chat/sound alert after a maneuver if another one of the same element would have at least this chance to overload.');
+    TextDisabled('The overload risk warning is on the Warnings tab.');
 
     heading('Gear and attachments');
     TextWrapped('Tick what should count toward the overload estimate. Gear can count only while you are wearing it (read from the game every 2 seconds), or always - use "always" if a macro swaps it in just for the maneuver.');
@@ -1981,7 +2062,7 @@ local function tab_overload()
     end
 end
 
-local function tab_recasts()
+local function recast_body()
     local cfg = pt.settings;
     TextWrapped('These come straight from the game\'s own recast timers and only appear while the ability is cooling down.');
     heading('Job abilities');
@@ -2007,14 +2088,12 @@ local function tab_recasts()
         end
     end
     imgui.Spacing();
-    TextDisabled('The maneuver recast is configured on the Maneuvers tab.');
+    TextDisabled('The shared maneuver recast is set under Maneuvers, above.');
 end
 
-local function tab_appearance()
+local function look_size()
     local cfg = pt.settings;
     local hud = cfg.hud;
-
-    heading('Size');
     slider_float('Overall size', hud, 'scale', 0.5, 3.0, '%.2fx', 'Scales text and bars together.');
     slider_float('Text size', hud, 'text_scale', 0.6, 2.5, '%.2fx', 'Makes the text bigger or smaller on top of the overall size. A bar grows taller when its text needs the room, and a wider window fits longer text.');
     slider_int('Text padding', hud, 'text_pad', 0, 16, '%d', 'The gap between a bar\'s edge and its text.');
@@ -2035,8 +2114,11 @@ local function tab_appearance()
     if (input_int('Y##hudy', hud, 'y', -4000, 8000, 120)) then
         ui.force_pos = true;
     end
+end
 
-    heading('Layout');
+local function look_layout()
+    local cfg = pt.settings;
+    local hud = cfg.hud;
     combo('Time format', hud, 'time_format', OPT_TIME, 220);
     combo('Cooldown bars', hud, 'fill_mode', OPT_FILL, 220);
     combo('Sort abilities', hud, 'sort_abilities', OPT_SORT, 220);
@@ -2079,8 +2161,10 @@ local function tab_appearance()
         end
         pop_id();
     end
+end
 
-    heading('Colours');
+local function look_colors()
+    local cfg = pt.settings;
     if (confirm_button('pal_def', 'Default colours', 'Click again: default colours')) then
         pt.actions.apply_palette('default');
         set_status('Default colours restored.');
@@ -2114,15 +2198,13 @@ local function tab_appearance()
         end
     end
     imgui.NewLine();
-    TextDisabled('Automaton ability colours are on the Automaton tab, element colours on the Maneuvers tab.');
+    TextDisabled('Automaton ability colours are on the Automaton tab (Abilities), element colours on the Maneuvers tab.');
 end
 
-local function tab_alerts()
-    local cfg = pt.settings;
-    local a = cfg.alerts;
-
-    TextWrapped('These apply to every PupTimers alert: abilities coming off cooldown and the warnings you turn on in other tabs (overload risk, no Automaton Oil, Repair reminder ...). To quiet one ability, untick its Alert box on the Automaton or Recasts tab instead.');
-    heading('When something is ready');
+-- Warnings tab: how you are told, then each warning with its own level.
+local function warn_how()
+    local a = pt.settings.alerts;
+    note('These apply to every PupTimers warning and alert: abilities coming off cooldown and the warnings below. To quiet one ability, untick its Alert box on the Automaton (Abilities) or Maneuvers (Job ability recasts) tab.');
     checkbox('Print a message in the chat log', a, 'chat');
     checkbox('Play a sound', a, 'sound');
     local sounds = pt.list_sounds();
@@ -2140,11 +2222,111 @@ local function tab_alerts()
     else
         TextColored(BAD, 'No .wav files found in the addon\'s sounds folder.');
     end
-    heading('READY bars');
-    TextWrapped('With the bar style, a bar disappears the moment its cooldown ends, so the window only ever shows what is cooling down. Turn these on if you also want a READY bar. The icon styles (Automaton tab) show a ready ability as its own icon, so these only apply to bars.');
+    checkbox('Flash bars and icons', a, 'flash', 'The READY bars and icons, and the automaton\'s HP and MP bars while they are at or below their warning level.');
+end
+
+local function warn_hp()
+    local ac = pt.settings.automaton;
+    slider_int('Warn me when HP is low, at HP % (0 = off)', ac, 'low_hp', 0, 90, '%d', 'A chat/sound warning once each time your automaton\'s HP falls to this, and its HP bar flashes while it is at or below. A white line marks the level on the bar.');
+    if ((tonumber(ac.low_hp) or 0) > 0) then
+        slider_int('Warn again after HP recovers by', ac, 'hp_rearm', 1, 50, '+%d', 'Once warned, it stays quiet until the HP has been this many points above the level, so an HP that bounces around the line does not warn again and again.');
+        checkbox('Chat message##hp_chat', ac, 'hp_chat', 'Needs "Print a message in the chat log" under How you are told.');
+        checkbox('Sound##hp_sound', ac, 'hp_sound', 'Needs "Play a sound" under How you are told.');
+        checkbox('Flash the HP bar##hp_flash', ac, 'hp_flash', 'Needs "Flash bars and icons" under How you are told. (The Repair reminder level below flashes the bar on its own.)');
+        if (not ac.show_hp) then
+            note('The HP bar is off (Automaton tab): you still get the chat and sound warning, but there is no bar to flash.');
+        end
+    end
+end
+
+local function warn_mp()
+    local ac = pt.settings.automaton;
+    slider_int('Warn me when MP is low, at MP % (0 = off)', ac, 'low_mp', 0, 90, '%d', 'A chat/sound warning once each time your automaton\'s MP falls to this, and its MP bar flashes while it is at or below. A white line marks the level on the bar.');
+    if ((tonumber(ac.low_mp) or 0) > 0) then
+        slider_int('Warn again after MP recovers by', ac, 'mp_rearm', 1, 50, '+%d', 'Once warned, it stays quiet until the MP has been this many points above the level.');
+        checkbox('Chat message##mp_chat', ac, 'mp_chat', 'Needs "Print a message in the chat log" under How you are told.');
+        checkbox('Sound##mp_sound', ac, 'mp_sound', 'Needs "Play a sound" under How you are told.');
+        checkbox('Flash the MP bar##mp_flash', ac, 'mp_flash', 'Needs "Flash bars and icons" under How you are told.');
+        if (not ac.show_mp) then
+            note('The MP bar is off (Automaton tab): you still get the chat and sound warning, but there is no bar to flash.');
+        end
+    end
+end
+
+local function warn_repair()
+    local ac = pt.settings.automaton;
+    slider_int('Remind me to Repair at HP % (0 = off)', ac, 'repair_at', 0, 90, '%d', 'A chat/sound reminder when your automaton\'s HP falls to this and Repair is ready. A white line marks it on the HP bar.');
+    slider_int('Oil is low at (0 = never)', ac, 'oil_low', 0, 99, '%d', 'The oil count that "Show my Automaton Oil" (Automaton tab) puts on the HP bar or on its own line turns orange when your oil (the stack in your ammo slot plus the inventory) is at or below this. It is red when no oil is equipped. It has no effect while that option is Off.');
+    note('With "Show the Automaton Oil on the Repair bar" ticked (Automaton tab) you are also told when Repair is ready with no oil equipped, and when the equipped stack runs out.');
+end
+
+local function warn_maneuvers()
+    local cfg = pt.settings;
+    local m = cfg.maneuvers;
+    slider_int('Maneuver about to wear off (seconds, 0 = off)', m, 'warn_at', 0, 30, '%d', 'The time turns orange and the bar pulses when a maneuver is about to wear off.');
+    checkbox('Alert when a maneuver wears off', m, 'alert_wear', 'Maneuvers replaced by a new maneuver are not announced.');
+    checkbox('Alert when losing a maneuver leaves an ability unpowered', m, 'alert_unpowered');
+    slider_int('Overload risk: warn at (%, 0 = off)', cfg.overload, 'alert_risk', 0, 60, '%d', 'Chat/sound alert after a maneuver if another one of the same element would have at least this % chance to overload. Needs "Show the overload estimate" (Maneuvers tab → Overload estimate).');
+end
+
+local function warn_ready()
+    local a = pt.settings.alerts;
+    note('With the bar style, a bar disappears the moment its cooldown ends, so the window only ever shows what is cooling down. Turn these on if you also want a READY bar. The icon styles (Automaton tab) show a ready ability as its own icon, so these only apply to bars.');
     slider_int('Show a READY bar for (seconds, 0 = off)', a, 'ready_hold', 0, 30);
     checkbox('Keep ready automaton abilities on screen until used again', a, 'keep_ready');
-    checkbox('Flash READY bars and icons', a, 'flash');
+end
+
+local function tab_warnings()
+    if (section('How you are told', true)) then
+        warn_how();
+    end
+    if (section('Automaton HP', true)) then
+        warn_hp();
+    end
+    if (section('Automaton MP', true)) then
+        warn_mp();
+    end
+    if (section('Repair and oil', true)) then
+        warn_repair();
+    end
+    if (section('Maneuvers and overload', false)) then
+        warn_maneuvers();
+    end
+    if (section('Ability READY bars', false)) then
+        warn_ready();
+    end
+end
+
+-- Maneuvers tab: the maneuvers, then the overload estimate, the job ability recasts and the colours.
+local function tab_maneuvers()
+    if (section('Maneuver icons and timers', true)) then
+        man_main();
+    end
+    if (section('Your automaton\'s attachments', false)) then
+        man_attach();
+    end
+    if (section('Overload estimate', false)) then
+        man_overload();
+    end
+    if (section('Job ability recasts', false)) then
+        recast_body();
+    end
+    if (section('Element colours', false)) then
+        man_colors();
+    end
+end
+
+-- Look tab: the size of the window and its text, its layout, and the colours.
+local function tab_look()
+    if (section('Size and text', true)) then
+        look_size();
+    end
+    if (section('Layout', false)) then
+        look_layout();
+    end
+    if (section('Colours', false)) then
+        look_colors();
+    end
 end
 
 local function tab_help()
@@ -2159,9 +2341,9 @@ local function tab_help()
     TextColored(HEAD, 'Tips');
     imgui.Separator();
     TextWrapped('- Unlock the window, drag it where you want it, drag the lower-right corner to change the width, then /pupt lock.');
-    TextWrapped('- "Overall size" on the Appearance tab makes everything bigger or smaller.');
+    TextWrapped('- "Overall size" on the Look tab makes everything bigger or smaller.');
     TextWrapped('- Settings are saved per character automatically.');
-    TextWrapped('- If a cooldown looks wrong for your server, change it on the Automaton tab.');
+    TextWrapped('- If a cooldown looks wrong for your server, change it on the Automaton tab (Abilities).');
     TextWrapped('- Any of these commands can go on a key with Ashita\'s /bind command, for example to open this window or hide the timers.');
     TextWrapped('- PupTimers only reads what your game client already receives. It never sends anything to the server and never acts for you.');
 end
@@ -2316,10 +2498,8 @@ local TABS = {
     { 'General', tab_general },
     { 'Automaton', tab_automaton },
     { 'Maneuvers', tab_maneuvers },
-    { 'Overload', tab_overload },
-    { 'Recasts', tab_recasts },
-    { 'Appearance', tab_appearance },
-    { 'Alerts', tab_alerts },
+    { 'Warnings', tab_warnings },
+    { 'Look', tab_look },
     { 'Profiles', tab_profiles },
     { 'Help', tab_help },
 };

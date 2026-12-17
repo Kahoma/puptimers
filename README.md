@@ -127,7 +127,7 @@ LandSandBoat code in January 2026, before these Puppetmaster rules were added th
 since been updated "to match server data" with some of the same values (such as Reactive Shield's
 60 seconds), but the rest is not confirmed for HorizonXI. PupTimers checks the burden each maneuver
 adds against the game's own reports, and the other values can be changed under "Show server
-constants" on the Overload tab:
+constants" (Maneuvers tab → Overload estimate):
 
 - Every element has its own **burden**. A newly activated automaton (Activate, Deus Ex Automata, or
   after zoning with it) starts at **35** in every element.
@@ -164,19 +164,19 @@ before mid-2026: 15 or 20, Dark 10 or 15 by MP), and checks both against the gam
 rule is used only once it has matched the reports twice, and only while your gear and buffs are
 unchanged since the game last sent your stats (gear swapped in right before a maneuver counts too);
 otherwise PupTimers learns the value from consecutive reports, as before. `/pupt status` and the
-Overload tab say which it is using.
+Overload estimate section on the Maneuvers tab say which it is using.
 
 If your automaton was already out when PupTimers loaded, its burden is unknown (it is not 0), so a
 dim **"Overload unknown since load"** line sits above the bars until the game reports a chance
 (after your next maneuver), a new automaton is called, or 3 minutes have passed.
 
-Options (Overload tab): one bar per element or only the riskiest; bars that vanish at 0% or stay
+Options (Maneuvers tab → Overload estimate): one bar per element or only the riskiest; bars that vanish at 0% or stay
 until the burden has fully cooled (that style draws a white threshold line and keeps showing the
 next-maneuver risk); colour by risk or by element; the % that fills a bar; a warning when the next
 maneuver would be risky. Turning the estimate off stops all of it, warnings included; the
 OVERLOADED countdown still works because it comes from your buff timers.
 
-**Gear and attachments** (Overload tab): every gear item has its own checkbox, and can count **only
+**Gear and attachments** (Maneuvers tab → Overload estimate): every gear item has its own checkbox, and can count **only
 while worn** (read from the game every 2 seconds) or **always** — pick "always" if a macro swaps it
 in just for the maneuver. **Heatsink** is taken from your automaton's setup (or ticked by hand until
 it is read). It adds +1 cooling per tick on current server code; the HorizonXI wiki's tested table
@@ -229,14 +229,14 @@ Shield Bash needs no maneuver and has a grey shield.
   fire yet.
 - **Used:** the frame greys out and the icon empties, then refills as the cooldown runs, with the
   time left under the name (or instead of the name). It is filled in again when it is ready, and
-  flashes for a moment (Alerts tab: Flash).
+  flashes for a moment (Warnings tab: Flash bars and icons).
 - A window too narrow for the row wraps the icons onto more lines.
 
 While your automaton is out the icon row is always there (ready abilities are what it shows), so
 "Hide when nothing is running" only hides the window when the automaton is away. Use the bar style
 if you want it hidden whenever nothing is cooling down.
 
-Styles (Automaton tab → How abilities are shown): **Icons only** (the above), **Icons while ready,
+Styles (Automaton tab → Abilities → How abilities are shown): **Icons only** (the above), **Icons while ready,
 bars while cooling down** (ready abilities are icons, a used one moves to a bar), or **Bars while
 cooling down** (no icons, as in 1.1). Until the automaton's setup is known, and for abilities you
 added yourself, a cooling ability is a bar whatever the style. Untick **On** in the ability list to
@@ -247,7 +247,7 @@ stop tracking an ability: it gets no icon, bar or alert.
 The game gives no list of a pet's status effects, so PupTimers follows them the way the game
 announces them: when a spell or ability lands on your automaton (from you, a healer, an enemy) the
 game sends a message that names the effect, and another when it wears off. Pick how they look
-(Automaton tab → Automaton buffs):
+(Automaton tab → Buffs on the automaton):
 
 - **Icons under the bars** (default): a tile per effect, in a row under the HP/MP/TP bars.
 - **Small icons on the HP bar**: tiny icons right before the HP percent.
@@ -282,14 +282,24 @@ another addon's pet bar.
   HP/MP/TP bars, hidden or dim ("Target: none") when there is no target, and orange (instead of
   red) when a player outside your party and alliance has claimed the monster. It does not show the
   monster's level or who it is targeting: the game client does not give those to addons reliably.
-- **Low MP warning:** a chat/sound warning when your automaton's MP falls to a % you choose (off by
-  default), once per drop; its MP bar also flashes while it is at or below. It warns again after the
-  MP has been 10 points above that level.
+- **Low HP and low MP warnings** (Warnings tab, off by default): a chat/sound warning when your
+  automaton's HP (or MP) falls to a % you choose, once per drop. Each has its own **warn again
+  after it recovers by** gap (10 points by default), its own **chat message**, **sound** and **flash**
+  switches, and a white line on its bar marks the level; the bar flashes while it is at or below.
+  The chat, sound and flash switches under "How you are told" stay the master switches. A warning
+  only fires after the value has been seen above the level (a 0 read while the automaton is being
+  made is no alarm). If the Repair reminder fires at the same moment, only the Repair line is said.
 - **Repair reminder:** a chat/sound reminder when your automaton's HP falls to a % you choose while
-  Repair is ready.
+  Repair is ready (Warnings tab).
 - **Automaton Oil:** the Repair bar shows the oil in your ammo slot and how many more you carry, e.g.
   "Repair (Oil+1 x5, 12 more)". You are told when Repair is ready with no oil equipped, and when
   Repair uses the last oil of the equipped stack (taking the oil off is not running out).
+- **Oil count at all times** (Automaton tab → Show my Automaton Oil, off by default): the count
+  ("Oil+1 x5 (+12 more)") **on the HP bar** or **on a line of its own** under the bars, whatever the
+  Repair bar is doing. It turns orange when the oil in your ammo slot plus your inventory is at or
+  below a level you set (Warnings tab, 5 by default) and red when no oil is equipped. On a narrow
+  window the HP bar shows a shorter form, and with the HP bar off it uses a line of its own. Oil in
+  your Mog Satchel, Sack or Case is not counted.
 - **Deactivate hint:** while Activate cools down, a line appears when your automaton is at exactly
   full HP — deactivating it then resets the Activate recast. PupTimers uses the exact HP the game
   sends, not the HP %.
@@ -323,31 +333,33 @@ ability on the Automaton tab.
 
 ## Settings window (`/pupt`)
 
+Seven tabs: General, Automaton, Maneuvers, Warnings, Look, Profiles and Help. Long tabs are split into
+sections you open and close; the ones you use most start open.
+
 - **General** – detected job/names, name overrides, lock/hide options, detection sources, test
   tools, clearing the automaton bars when it leaves or a new one is called (the server builds a new
   automaton on Activate, Deus Ex Automata and when it follows you into a new zone), and "Reset all
   settings". Buttons that cannot be undone (reset, restore defaults, colour schemes, deleting a
   profile, copying settings) ask for a second click.
-- **Automaton** – how abilities are shown (icons or bars, icon size, names, where the time goes,
-  maneuver dots), then turn each ability on/off, edit its cooldown and colour, alert on/off, a Test button
-  (a sample bar; running cooldowns are not changed), add your own abilities, a list of abilities
-  your automaton used that are not tracked yet ("Track it" fills in the name: enter the cooldown and
-  press Add), the HP/MP/TP and Repair options, and how the automaton's buffs are shown.
-- **Maneuvers** – icons or bars, icon size / symbols / alignment, duration and timer mode, empty
-  slots, recast bar, overload warning, "about to expire" warning, the Unpowered line and its alert,
-  the used-up maneuver notes, colours.
-- **Overload** – one bar per element or only the riskiest, vanish at 0% or when fully cooled,
-  colours, risk warning, gear and attachments, Heatsink, burden from stats, live estimate table,
-  server constants.
-- **Recasts** – which job abilities to show and alert on. The times are the game's own recast
-  timers. (Deus Ex Automata is on the HorizonXI wiki, but no patch note confirms it; if the server
-  does not have it, its bar simply never appears.)
-- **Appearance** – overall size, text size and text padding (the gap between a bar's edge and its
-  text), bar height/spacing, window padding, rounding, opacity, width/position, time
-  format (1:05 or 65s), bars that empty or fill, sort order, section order, grow up or down, hide
-  during cutscenes, and colours (including **Colour-blind friendly** and **High contrast** schemes).
-- **Alerts** – chat message, sound (any `.wav` you drop in `sounds\`), optional READY bars (bar
-  style), flashing of READY bars and icons.
+- **Automaton** – collapsible sections: *Bars and what they show* (HP, MP and TP bars, the target
+  bar, the oil count, the Repair-bar oil and the Deactivate hint), *Abilities* (how abilities are
+  shown, turn each on/off, edit its cooldown and colour, alert on/off, a Test button, add your own
+  abilities, abilities your automaton used that are not tracked yet) and *Buffs on the automaton*.
+- **Maneuvers** – sections for the maneuvers (icons or bars, icon size / symbols / alignment, duration
+  and timer mode, empty slots, recast bar, overload countdown), your automaton's attachments (the
+  Unpowered line, the used-up maneuver notes), the **overload estimate** (one bar per element or only
+  the riskiest, colours, gear and attachments, Heatsink, burden from stats, live estimate table,
+  server constants), the **job ability recasts** (which to show and alert on; the times are the
+  game's own recast timers; Deus Ex Automata is on the HorizonXI wiki, but no patch note confirms it,
+  and if the server does not have it its bar simply never appears) and the element colours.
+- **Warnings** – every warning in one place. *How you are told*: chat message, sound (any `.wav` you
+  drop in `sounds\`), flashing. Then each warning with its own level: automaton HP, automaton MP,
+  Repair reminder and low oil, a maneuver about to wear off, a maneuver worn off, an unpowered
+  ability, overload risk, and the optional READY bars (bar style).
+- **Look** – overall size, text size and text padding (the gap between a bar's edge and its text), bar
+  height/spacing, window padding, rounding, opacity, width/position; time format (1:05 or 65s), bars
+  that empty or fill, sort order, section order, grow up or down, hide during cutscenes; and colours
+  (including **Colour-blind friendly** and **High contrast** schemes).
 - **Profiles** – save, load and delete profiles, pick one per automaton frame, and copy another
   character's settings.
 

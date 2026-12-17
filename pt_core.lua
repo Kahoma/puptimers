@@ -1325,7 +1325,7 @@ function core.place_pet_buffs(sec, cfg, items)
     local rows = sec.rows;
     local bar = nil;   -- the first HP / MP / TP bar (the target bar is not one of them)
     for i = 1, #rows do
-        if (not rows[i].target) then
+        if (not rows[i].target and not rows[i].oil) then
             bar = rows[i];
             break;
         end
@@ -1340,6 +1340,62 @@ function core.place_pet_buffs(sec, cfg, items)
     else
         rows[#rows + 1] = { kind = 'pbuffs', items = items, chips = (style == 'chips') };
     end
+end
+
+--[[
+* The Automaton Oil count, as text and a level: 'ok', 'low' (the oil in the ammo slot plus the inventory is
+* at or below the set count) or 'none' (no oil in the ammo slot, which Repair needs).
+*
+* @param oil - { name = 'Oil+1'|nil, count = number|nil (nil = not read yet), more = oil in the inventory }
+* @return long, short, level (the text on a line of its own; the text on the HP bar) or nil
+--]]
+function core.oil_info(oil, ac)
+    if (oil == nil or oil.count == nil) then
+        return nil;
+    end
+    local count, more = tonumber(oil.count) or 0, tonumber(oil.more) or 0;
+    if (oil.name == nil or count <= 0) then
+        return (more > 0) and ('Oil: none equipped (%d in bag)'):format(more) or 'Oil: none equipped', 'No oil', 'none';
+    end
+    local low = tonumber(ac.oil_low) or 0;
+    local level = (low > 0 and (count + more) <= low) and 'low' or 'ok';
+    local base = ('%s x%d'):format(oil.name, count);
+    return (more > 0) and ('%s (+%d more)'):format(base, more) or base, base, level, (more > 0) and ('%s (+%d)'):format(base, more) or base;
+end
+
+--[[
+* "Show my Automaton Oil at all times": the count on the HP bar (when there is one), or on a line of its
+* own under the bars. Turns orange when the oil is low and red when none is equipped.
+--]]
+function core.place_pet_oil(sec, cfg, oil)
+    local ac = cfg.automaton;
+    if (ac == nil or (ac.oil_show ~= 'hp' and ac.oil_show ~= 'line')) then
+        return;
+    end
+    local long, short, level, bar_text = core.oil_info(oil, ac);
+    if (long == nil) then
+        return;
+    end
+    local colors = cfg.colors;
+    local col = nil;
+    if (level == 'low') then
+        col = colors.warn;
+    elseif (level == 'none') then
+        col = colors.overload_high or colors.warn;
+    end
+    if (ac.oil_show == 'hp') then
+        for _, row in ipairs(sec.rows) do
+            if (row.bar == 'hp') then
+                row.extra, row.extra_short, row.extra_color = bar_text or long, short, col;
+                return;
+            end
+        end
+        if (ac.show_hp) then
+            return;   -- the HP bar is on but not there this moment (an automaton being made): no line to flicker in and out
+        end
+        -- (no HP bar to put it on: a line of its own)
+    end
+    sec.rows[#sec.rows + 1] = { label = long, short_label = short, right = '', frac = 0, thin = true, oil = true, text_color = col };
 end
 
 --[[
@@ -1388,7 +1444,8 @@ end
 *               overload_left, unpowered_text, unpowered_short, deactivate_hint, repair_label,
 *               repair_short, equipped (keys of the abilities the automaton's setup gives it, in order),
 *               pet_buffs (the automaton's effects as pt_petfx items, oldest first),
-*               pet_target ({ name, hpp, claim } of what it is fighting, or nil)
+*               pet_target ({ name, hpp, claim } of what it is fighting, or nil),
+*               oil_name, oil_count, oil_more (the Automaton Oil: its name, the stack in the ammo slot, the rest in the inventory)
 * @return { header = string|nil, sections = { { key, rows = {...} }, ... }, count = number of rows,
 *          notes = number of note rows (they do not keep a "hide when empty" window up) }
 *
@@ -1518,7 +1575,7 @@ function core.build_view(state, cfg, now, env)
     local sec_ab = { key = 'abilities', rows = {} };
     local ab_rows = sec_ab.rows;
     -- By default only abilities that are actually cooling down are shown; READY bars appear only
-    -- when the user asks for them (Alerts tab: READY bar time / keep ready abilities).
+    -- when the user asks for them (Warnings tab: READY bar time / keep ready abilities).
     local show_ready = (hold > 0) or (cfg.alerts.keep_ready == true);
     for key, t in pairs(state.timers) do
         local name, color, enabled = timer_display(cfg, key, t, colors);
@@ -1651,12 +1708,23 @@ function core.build_view(state, cfg, now, env)
     if (ac ~= nil and env.pet_present) then
         if (ac.show_hp and env.pet_hpp ~= nil) then
             local hp = env.pet_hpp;
-            local mark = tonumber(ac.repair_at) or 0;
+            local rep = tonumber(ac.repair_at) or 0;
+            local low = tonumber(ac.low_hp) or 0;
+            -- The white line marks the low-HP level (or the Repair reminder when only that is set); with
+            -- both set, the Repair level gets a thinner line like the other marks.
+            local marker = (low > 0) and low or ((rep > 0) and rep or 0);
+            local marks = env.pet_hp_marks;
+            if (low > 0 and rep > 0 and rep ~= low) then
+                marks = { rep / 100 };
+                for _, m in ipairs(env.pet_hp_marks or {}) do
+                    marks[#marks + 1] = m;
+                end
+            end
             sec_pet.rows[#sec_pet.rows + 1] = {
                 label = 'Automaton HP', short_label = 'HP', right = core.format_pct(hp),
-                frac = hp / 100, color = colors.pet_hp, thin = true,
-                marker = (mark > 0) and (mark / 100) or nil, marks = env.pet_hp_marks,
-                flash = (mark > 0 and hp <= mark),
+                frac = hp / 100, color = colors.pet_hp, thin = true, bar = 'hp',
+                marker = (marker > 0) and (marker / 100) or nil, marks = marks,
+                flash = (hp > 0 and ((low > 0 and hp <= low and ac.hp_flash ~= false) or (rep > 0 and hp <= rep))),
             };
         end
         if (ac.show_mp and env.pet_mpp ~= nil) then
@@ -1665,7 +1733,8 @@ function core.build_view(state, cfg, now, env)
             sec_pet.rows[#sec_pet.rows + 1] = {
                 label = 'Automaton MP', short_label = 'MP', right = core.format_pct(mp),
                 frac = mp / 100, color = colors.pet_mp, thin = true, marks = env.pet_mp_marks,
-                flash = (low_mp > 0 and mp <= low_mp),
+                marker = (low_mp > 0) and (low_mp / 100) or nil,
+                flash = (low_mp > 0 and mp <= low_mp and ac.mp_flash ~= false),
             };
         end
         if (ac.show_tp and env.pet_tp ~= nil) then
@@ -1678,6 +1747,7 @@ function core.build_view(state, cfg, now, env)
     end
 
     if (env.pet_present) then
+        core.place_pet_oil(sec_pet, cfg, { name = env.oil_name, count = env.oil_count, more = env.oil_more });
         core.place_pet_buffs(sec_pet, cfg, env.pet_buffs);
         core.place_pet_target(sec_pet, cfg, env.pet_target);
     end
@@ -1708,6 +1778,7 @@ end
 --[[
 * Sample rows used while positioning the window (unlocked + nothing running) and for /pupt test.
 --]]
+local DEMO_OIL = { name = 'Oil+1', count = 5, more = 12 };
 local DEMO_TARGET = { name = 'Goblin Pathfinder', hpp = 73, claim = 'free' };
 
 function core.demo_view(cfg, now, buffs)
@@ -1777,7 +1848,7 @@ function core.demo_view(cfg, now, buffs)
     } };
     local pet = { key = 'automaton', rows = {} };
     if (cfg.automaton ~= nil and cfg.automaton.show_hp) then
-        pet.rows[#pet.rows + 1] = { label = 'Automaton HP', right = '86%', frac = 0.86, color = colors.pet_hp, thin = true };
+        pet.rows[#pet.rows + 1] = { label = 'Automaton HP', short_label = 'HP', right = '86%', frac = 0.86, color = colors.pet_hp, thin = true, bar = 'hp' };
     end
     if (cfg.automaton ~= nil and cfg.automaton.show_mp) then
         pet.rows[#pet.rows + 1] = { label = 'Automaton MP', right = '41%', frac = 0.41, color = colors.pet_mp, thin = true };
@@ -1785,6 +1856,7 @@ function core.demo_view(cfg, now, buffs)
     if (cfg.automaton ~= nil and cfg.automaton.show_tp) then
         pet.rows[#pet.rows + 1] = { label = 'Automaton TP', right = '1450', frac = 1450 / 3000, color = colors.pet_tp or colors.pet_mp, thin = true, marks = TP_MARKS };
     end
+    core.place_pet_oil(pet, cfg, DEMO_OIL);
     core.place_pet_buffs(pet, cfg, buffs);
     core.place_pet_target(pet, cfg, DEMO_TARGET);
     -- Says what these bars are, so nobody takes them for real timers on the first run.
