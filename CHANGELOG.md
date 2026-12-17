@@ -13,6 +13,16 @@
 - **Automaton Oil count at all times** (Automaton tab → Show my Automaton Oil, off by default): the
   count ("Oil+1 x5 (+12 more)") on the HP bar or on a line of its own, whether or not Repair is
   cooling down. Orange at or below a level you set (5 by default), red when no oil is equipped.
+- **Hide the text on the HP, MP and TP bars** (Automaton tab → Text on these bars): the full name
+  ("Automaton HP", the default, which already shortens itself to "HP" in a narrow window), always
+  the short "HP / MP / TP", or none, which leaves just the number. The oil count, the buff icons
+  and the target bar work with it.
+- **The settings window has its own colours** (Look tab → Colours → Settings window colours). It is
+  a dark blue by default whatever your Ashita theme is, or "Match my Ashita theme" to use yours.
+  Only this window is changed: the colours are applied just before it is drawn and removed right
+  after, so Ashita's theme, the timers window and other addons are untouched. A profile does not
+  change this choice.
+- **Author name** is now Viorra: shown by Ashita's addon list, in `/pupt status` and at the bottom of the Help tab.
 - **A tidier settings window.** Seven tabs (General, Automaton, Maneuvers, Warnings, Look, Profiles,
   Help) with collapsible sections instead of nine tabs and one very long Automaton tab. All warnings
   and how you are told about them are now on one **Warnings** tab. Alerts, Appearance, Recasts and

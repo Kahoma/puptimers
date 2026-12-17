@@ -273,7 +273,8 @@ Optional thin **HP, MP and TP bars** for your automaton (Automaton tab). The TP 
 maneuvers are up: on the MP bar where Economizer (below 50/40/30% MP with 1/2/3 Dark Maneuvers, as
 tested on HorizonXI) and Mana Converter (below 40/60/65%) will fire, on the HP bar where Replicator
 fires (50%, or 75% with Damage Gauge). If you use them, you can turn off the automaton part of
-another addon's pet bar.
+another addon's pet bar. "Text on these bars" (Automaton tab) picks the name on the bars: the full
+"Automaton HP", the short "HP", or none (just the number).
 
 - **Target bar** (off by default): a bar with the name and HP % of the monster your automaton is
   fighting. It is set the moment you use **Deploy** on a monster, and follows what the automaton
@@ -334,7 +335,9 @@ ability on the Automaton tab.
 ## Settings window (`/pupt`)
 
 Seven tabs: General, Automaton, Maneuvers, Warnings, Look, Profiles and Help. Long tabs are split into
-sections you open and close; the ones you use most start open.
+sections you open and close; the ones you use most start open. The window has its own dark blue
+colours whatever your Ashita theme is (Look tab → Colours → *Settings window colours* switches to
+"Match my Ashita theme"); only this window changes, nothing else in Ashita.
 
 - **General** – detected job/names, name overrides, lock/hide options, detection sources, test
   tools, clearing the automaton bars when it leaves or a new one is called (the server builds a new

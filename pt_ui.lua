@@ -1479,6 +1479,8 @@ local OPT_AB_STYLE = {
     { 'bars',  'Bars while cooling down (no icons)' },
 };
 local OPT_AB_TIME = { { 'below', 'Under the name' }, { 'replace', 'Instead of the name' } };
+local OPT_BAR_TEXT = { { 'full', 'Full name (Automaton HP)' }, { 'short', 'Short (HP)' }, { 'off', 'None (just the number)' } };
+local OPT_THEME = { { 'blue', 'PupTimers blue' }, { 'ashita', 'Match my Ashita theme' } };
 local OPT_OIL_SHOW = { { 'off', 'Off' }, { 'hp', 'On the HP bar' }, { 'line', 'On a line of its own' } };
 local OPT_TARGET_PLACE = {
     { 'top', 'Above the HP / MP / TP bars' },
@@ -1794,6 +1796,10 @@ local function auto_bars()
     checkbox('Show the automaton\'s HP', ac, 'show_hp');
     checkbox('Show the automaton\'s MP', ac, 'show_mp');
     checkbox('Show the automaton\'s TP', ac, 'show_tp', 'Its TP from 0 to 3000. A line marks 1000, where its weapon skills become possible.');
+    combo('Text on these bars', ac, 'bar_text', OPT_BAR_TEXT, 260);
+    if (imgui.IsItemHovered()) then
+        SetTooltip('The name on the left of the HP, MP and TP bars. Full shortens itself to HP / MP / TP when the window is narrow; None leaves just the number on the right.');
+    end
     TextDisabled('A white line on the HP and MP bars marks the warning level you set on the Warnings tab.');
 
     imgui.Spacing();
@@ -2165,6 +2171,11 @@ end
 
 local function look_colors()
     local cfg = pt.settings;
+    combo('Settings window colours', cfg.hud, 'config_theme', OPT_THEME, 220);
+    if (imgui.IsItemHovered()) then
+        SetTooltip('Only this settings window changes. "Match my Ashita theme" uses whatever colours Ashita is set to; nothing else in Ashita is touched either way.');
+    end
+    imgui.Spacing();
     if (confirm_button('pal_def', 'Default colours', 'Click again: default colours')) then
         pt.actions.apply_palette('default');
         set_status('Default colours restored.');
@@ -2346,17 +2357,116 @@ local function tab_help()
     TextWrapped('- If a cooldown looks wrong for your server, change it on the Automaton tab (Abilities).');
     TextWrapped('- Any of these commands can go on a key with Ashita\'s /bind command, for example to open this window or hide the timers.');
     TextWrapped('- PupTimers only reads what your game client already receives. It never sends anything to the server and never acts for you.');
+    imgui.Spacing();
+    TextDisabled(('PupTimers v%s by %s'):format(addon.version, addon.author));
 end
 
 ----------------------------------------------------------------------------------------------------
 -- Settings window
 ----------------------------------------------------------------------------------------------------
 
-function ui.render_config(now)
-    if (not ui.config_open[1]) then
-        return;
-    end
+--[[
+* The settings window's own colours. Style colours are pushed just before the window is begun and popped
+* right after it ends, so only this window (and its dropdowns and tooltips) changes: the Ashita theme, the
+* timers window and every other addon are untouched. Colour and style names differ a little between the
+* Ashita builds (ImGui 1.80 / 1.92), so each entry lists the names to try and is skipped if none exists;
+* the number of pushes is counted, so the pops always match.
+--]]
+local THEME_COLORS = {
+    { { 'Text' },              { 0.92, 0.93, 0.95, 1.00 } },
+    { { 'TextDisabled' },      { 0.60, 0.62, 0.68, 1.00 } },
+    { { 'WindowBg' },          { 0.06, 0.06, 0.08, 0.96 } },
+    { { 'ChildBg' },           { 0.00, 0.00, 0.00, 0.00 } },
+    { { 'PopupBg' },           { 0.08, 0.08, 0.10, 0.98 } },
+    { { 'Border' },            { 0.28, 0.30, 0.38, 0.60 } },
+    { { 'FrameBg' },           { 0.16, 0.29, 0.48, 0.54 } },
+    { { 'FrameBgHovered' },    { 0.26, 0.59, 0.98, 0.40 } },
+    { { 'FrameBgActive' },     { 0.26, 0.59, 0.98, 0.67 } },
+    { { 'TitleBg' },           { 0.04, 0.04, 0.06, 1.00 } },
+    { { 'TitleBgActive' },     { 0.16, 0.29, 0.48, 1.00 } },
+    { { 'TitleBgCollapsed' },  { 0.00, 0.00, 0.00, 0.51 } },
+    { { 'ScrollbarBg' },       { 0.02, 0.02, 0.03, 0.53 } },
+    { { 'ScrollbarGrab' },     { 0.31, 0.33, 0.40, 1.00 } },
+    { { 'ScrollbarGrabHovered' }, { 0.41, 0.43, 0.50, 1.00 } },
+    { { 'ScrollbarGrabActive' },  { 0.51, 0.53, 0.60, 1.00 } },
+    { { 'InputTextCursor' },   { 0.92, 0.93, 0.95, 1.00 } },   -- ImGui 1.92 only; skipped on 1.80
+    { { 'CheckMark' },         { 0.26, 0.59, 0.98, 1.00 } },
+    { { 'SliderGrab' },        { 0.24, 0.52, 0.88, 1.00 } },
+    { { 'SliderGrabActive' },  { 0.26, 0.59, 0.98, 1.00 } },
+    { { 'Button' },            { 0.26, 0.59, 0.98, 0.40 } },
+    { { 'ButtonHovered' },     { 0.20, 0.45, 0.80, 1.00 } },
+    { { 'ButtonActive' },      { 0.12, 0.38, 0.72, 1.00 } },
+    { { 'Header' },            { 0.26, 0.59, 0.98, 0.31 } },
+    { { 'HeaderHovered' },     { 0.26, 0.59, 0.98, 0.80 } },
+    { { 'HeaderActive' },      { 0.20, 0.45, 0.80, 1.00 } },
+    { { 'Separator' },         { 0.43, 0.43, 0.50, 0.50 } },
+    { { 'SeparatorHovered' },  { 0.10, 0.40, 0.75, 0.78 } },
+    { { 'SeparatorActive' },   { 0.10, 0.40, 0.75, 1.00 } },
+    { { 'ResizeGrip' },        { 0.26, 0.59, 0.98, 0.20 } },
+    { { 'ResizeGripHovered' }, { 0.26, 0.59, 0.98, 0.67 } },
+    { { 'ResizeGripActive' },  { 0.26, 0.59, 0.98, 0.95 } },
+    { { 'Tab' },               { 0.18, 0.35, 0.58, 0.86 } },
+    { { 'TabHovered' },        { 0.26, 0.59, 0.98, 0.80 } },
+    { { 'TabActive', 'TabSelected' },          { 0.20, 0.41, 0.68, 1.00 } },
+    { { 'TabUnfocused', 'TabDimmed' },         { 0.07, 0.10, 0.15, 0.97 } },
+    { { 'TabUnfocusedActive', 'TabDimmedSelected' }, { 0.14, 0.26, 0.42, 1.00 } },
+};
+local THEME_VARS = {
+    { { 'WindowRounding' }, 4 },
+    { { 'FrameRounding' },  3 },
+    { { 'GrabRounding' },   3 },
+    { { 'TabRounding' },    3 },
+    { { 'PopupRounding' },  3 },
+    { { 'ScrollbarRounding' }, 3 },
+};
+local THEME_RES, THEME_KEY = { cols = {}, vars = {} }, nil;
 
+-- Resolves the names above against the running ImGui build (cached; the build does not change while it runs).
+local function theme_resolve()
+    local key = tostring(ImGuiCol_Text) .. tostring(ImGuiCol_TabHovered) .. tostring(ImGuiCol_TabSelected) .. tostring(ImGuiCol_TabActive);
+    if (key == THEME_KEY) then
+        return THEME_RES;
+    end
+    THEME_KEY = key;
+    local res = { cols = {}, vars = {} };
+    for _, e in ipairs(THEME_COLORS) do
+        for _, name in ipairs(e[1]) do
+            local idx = _G['ImGuiCol_' .. name];
+            if (type(idx) == 'number') then
+                res.cols[#res.cols + 1] = { idx, e[2] };
+                break;
+            end
+        end
+    end
+    for _, e in ipairs(THEME_VARS) do
+        for _, name in ipairs(e[1]) do
+            local idx = _G['ImGuiStyleVar_' .. name];
+            if (type(idx) == 'number') then
+                res.vars[#res.vars + 1] = { idx, e[2] };
+                break;
+            end
+        end
+    end
+    THEME_RES = res;
+    return res;
+end
+
+local function theme_push()
+    if (pt.settings.hud.config_theme ~= 'blue') then
+        return 0, 0;
+    end
+    local res = theme_resolve();
+    for _, c in ipairs(res.cols) do
+        imgui.PushStyleColor(c[1], c[2]);
+    end
+    for _, v in ipairs(res.vars) do
+        imgui.PushStyleVar(v[1], v[2]);
+    end
+    return #res.cols, #res.vars;
+end
+
+-- The window itself; errors are raised after End so the stacks stay balanced.
+local function config_window(now)
     imgui.SetNextWindowSize(CFG_SIZE, ImGuiCond_FirstUseEver);
     imgui.SetNextWindowSizeConstraints(CFG_MIN, CFG_MAX);
     local ok, err = true, nil;
@@ -2368,6 +2478,24 @@ function ui.render_config(now)
     if (not ok) then
         -- Close the window so a broken frame is not repeated every frame.
         ui.config_open[1] = false;
+        error(err, 0);
+    end
+end
+
+function ui.render_config(now)
+    if (not ui.config_open[1]) then
+        return;
+    end
+
+    local nc, nv = theme_push();
+    local ok, err = pcall(config_window, now);
+    if (nv > 0) then
+        imgui.PopStyleVar(nv);
+    end
+    if (nc > 0) then
+        imgui.PopStyleColor(nc);
+    end
+    if (not ok) then
         error(err, 0);
     end
     if (not ui.config_open[1] and pt.dirty_at ~= nil) then

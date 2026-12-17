@@ -1342,6 +1342,19 @@ function core.place_pet_buffs(sec, cfg, items)
     end
 end
 
+-- The label of an automaton HP / MP / TP bar: 'Automaton HP' (shortened to 'HP' when the window is narrow),
+-- always 'HP', or none (the bar shows only its number).
+local function bar_label(ac, kind)
+    local mode = ac.bar_text;
+    if (mode == 'off') then
+        return '', nil;
+    elseif (mode == 'short') then
+        return kind, nil;
+    end
+    return 'Automaton ' .. kind, kind;
+end
+core.bar_label = bar_label;
+
 --[[
 * The Automaton Oil count, as text and a level: 'ok', 'low' (the oil in the ammo slot plus the inventory is
 * at or below the set count) or 'none' (no oil in the ammo slot, which Repair needs).
@@ -1720,8 +1733,9 @@ function core.build_view(state, cfg, now, env)
                     marks[#marks + 1] = m;
                 end
             end
+            local hp_label, hp_short = bar_label(ac, 'HP');
             sec_pet.rows[#sec_pet.rows + 1] = {
-                label = 'Automaton HP', short_label = 'HP', right = core.format_pct(hp),
+                label = hp_label, short_label = hp_short, right = core.format_pct(hp),
                 frac = hp / 100, color = colors.pet_hp, thin = true, bar = 'hp',
                 marker = (marker > 0) and (marker / 100) or nil, marks = marks,
                 flash = (hp > 0 and ((low > 0 and hp <= low and ac.hp_flash ~= false) or (rep > 0 and hp <= rep))),
@@ -1730,18 +1744,20 @@ function core.build_view(state, cfg, now, env)
         if (ac.show_mp and env.pet_mpp ~= nil) then
             local mp = env.pet_mpp;
             local low_mp = tonumber(ac.low_mp) or 0;
+            local mp_label, mp_short = bar_label(ac, 'MP');
             sec_pet.rows[#sec_pet.rows + 1] = {
-                label = 'Automaton MP', short_label = 'MP', right = core.format_pct(mp),
-                frac = mp / 100, color = colors.pet_mp, thin = true, marks = env.pet_mp_marks,
+                label = mp_label, short_label = mp_short, right = core.format_pct(mp),
+                frac = mp / 100, color = colors.pet_mp, thin = true, bar = 'mp', marks = env.pet_mp_marks,
                 marker = (low_mp > 0) and (low_mp / 100) or nil,
                 flash = (low_mp > 0 and mp <= low_mp and ac.mp_flash ~= false),
             };
         end
         if (ac.show_tp and env.pet_tp ~= nil) then
             local tp = env.pet_tp;
+            local tp_label, tp_short = bar_label(ac, 'TP');
             sec_pet.rows[#sec_pet.rows + 1] = {
-                label = 'Automaton TP', short_label = 'TP', right = ('%d'):format(tp),
-                frac = tp / 3000, color = colors.pet_tp or colors.pet_mp, thin = true, marks = TP_MARKS,
+                label = tp_label, short_label = tp_short, right = ('%d'):format(tp),
+                frac = tp / 3000, color = colors.pet_tp or colors.pet_mp, thin = true, bar = 'tp', marks = TP_MARKS,
             };
         end
     end
@@ -1848,13 +1864,16 @@ function core.demo_view(cfg, now, buffs)
     } };
     local pet = { key = 'automaton', rows = {} };
     if (cfg.automaton ~= nil and cfg.automaton.show_hp) then
-        pet.rows[#pet.rows + 1] = { label = 'Automaton HP', short_label = 'HP', right = '86%', frac = 0.86, color = colors.pet_hp, thin = true, bar = 'hp' };
+        local l, sl = bar_label(cfg.automaton, 'HP');
+        pet.rows[#pet.rows + 1] = { label = l, short_label = sl, right = '86%', frac = 0.86, color = colors.pet_hp, thin = true, bar = 'hp' };
     end
     if (cfg.automaton ~= nil and cfg.automaton.show_mp) then
-        pet.rows[#pet.rows + 1] = { label = 'Automaton MP', right = '41%', frac = 0.41, color = colors.pet_mp, thin = true };
+        local l, sl = bar_label(cfg.automaton, 'MP');
+        pet.rows[#pet.rows + 1] = { label = l, short_label = sl, right = '41%', frac = 0.41, color = colors.pet_mp, thin = true };
     end
     if (cfg.automaton ~= nil and cfg.automaton.show_tp) then
-        pet.rows[#pet.rows + 1] = { label = 'Automaton TP', right = '1450', frac = 1450 / 3000, color = colors.pet_tp or colors.pet_mp, thin = true, marks = TP_MARKS };
+        local l, sl = bar_label(cfg.automaton, 'TP');
+        pet.rows[#pet.rows + 1] = { label = l, short_label = sl, right = '1450', frac = 1450 / 3000, color = colors.pet_tp or colors.pet_mp, thin = true, marks = TP_MARKS };
     end
     core.place_pet_oil(pet, cfg, DEMO_OIL);
     core.place_pet_buffs(pet, cfg, buffs);

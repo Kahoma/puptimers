@@ -12,7 +12,7 @@
 --]]
 
 addon.name    = 'puptimers';
-addon.author  = 'Kahoma';
+addon.author  = 'Viorra';
 addon.version = '1.3.0';
 addon.desc    = 'Puppetmaster helper: automaton ability cooldowns, maneuvers and PUP recasts.';
 addon.link    = 'https://github.com/Kahoma/puptimers';
@@ -129,12 +129,18 @@ local function sanitize(cfg)
     if (av.time ~= 'below' and av.time ~= 'replace') then
         av.time = d.abilityview.time;
     end
+    if (cfg.hud.config_theme ~= 'blue' and cfg.hud.config_theme ~= 'ashita') then
+        cfg.hud.config_theme = d.hud.config_theme;
+    end
     local ac = cfg.automaton;
     if (ac.target_place ~= 'top' and ac.target_place ~= 'bottom') then
         ac.target_place = d.automaton.target_place;
     end
     if (ac.target_empty ~= 'hide' and ac.target_empty ~= 'dim') then
         ac.target_empty = d.automaton.target_empty;
+    end
+    if (ac.bar_text ~= 'full' and ac.bar_text ~= 'short' and ac.bar_text ~= 'off') then
+        ac.bar_text = d.automaton.bar_text;
     end
     if (ac.oil_show ~= 'off' and ac.oil_show ~= 'hp' and ac.oil_show ~= 'line') then
         ac.oil_show = d.automaton.oil_show;
@@ -2217,7 +2223,7 @@ end
 local function print_status()
     local g = pt.game;
     local cfg = pt.settings;
-    msg(('PupTimers %s'):format(addon.version));
+    msg(('PupTimers %s by %s'):format(addon.version, addon.author));
     msg(('Job: %s%s'):format(g.logged_in and g.job_text or 'not logged in', g.is_pup and '' or ' (not PUP: timers hidden)'));
     msg(('Player: %s %s'):format(pt.effective_player_name() ~= '' and pt.effective_player_name() or '?', cfg.names.player ~= '' and '(manual)' or '(auto)'));
     msg(('Automaton: %s %s, %s'):format(pt.effective_pet_name() ~= '' and pt.effective_pet_name() or '?', cfg.names.pet ~= '' and '(manual)' or '(auto)', g.pet_present and 'active' or 'not out'));

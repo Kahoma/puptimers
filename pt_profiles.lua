@@ -17,7 +17,8 @@ local profiles = {};
 -- Keys that stay with the character (top-level sections, or keys inside the hud section).
 local KEEP_SECTIONS = { names = true, version = true, profiles = true };
 -- grow stays too: it decides whether hud.y is the window's top or bottom edge.
-local KEEP_HUD = { x = true, y = true, grow = true, locked = true, visible = true };
+-- config_theme is the settings window's own look, a personal choice rather than part of a profile.
+local KEEP_HUD = { x = true, y = true, grow = true, locked = true, visible = true, config_theme = true };
 
 profiles.MAX_PROFILES = 40;
 profiles.MAX_NAME = 32;

@@ -214,6 +214,7 @@ function data.default_settings()
         hud = {
             visible             = true,
             locked              = false,
+            config_theme        = 'blue',  -- the settings window's colours: 'blue' (PupTimers) or 'ashita' (your Ashita theme)
             x                   = 120,
             y                   = 260,
             width               = 230,
@@ -266,6 +267,7 @@ function data.default_settings()
             show_hp   = false,  -- thin automaton HP bar (off by default: other addons often show one)
             show_mp   = false,  -- thin automaton MP bar
             show_tp   = false,  -- thin automaton TP bar (0-3000, a line marks 1000)
+            bar_text  = 'full', -- the text on the HP / MP / TP bars: 'full' (Automaton HP), 'short' (HP) or 'off' (just the %)
             show_target = false, -- a bar for what the automaton is fighting (its name and HP %)
             target_place = 'top',   -- 'top' (above its HP/MP/TP bars) or 'bottom' (below them)
             target_empty = 'hide',  -- with no target: 'hide' the row or show it 'dim' ("Target: none")
